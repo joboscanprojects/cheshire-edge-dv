@@ -1,0 +1,237 @@
+// Detector EyeNet INT8 en C entero. Ver eyenet.h.
+//
+// Capas (CHW, uint8, padding con ceros):
+//   conv3 : 3x3, 1 canal de entrada (primera capa), stride 1/2
+//   dw3   : 3x3 depthwise, stride 1/2
+//   pw    : 1x1; la ultima capa deja los acumuladores int32 sin recuantizar
+// requant: y = clamp((acc * M + 2^(sh-1)) >> sh, 0, 255)  (ReLU incluida)
+#include "eyenet.h"
+#include "eyenet_params.h"
+
+#define A_BYTES (16 * 48 * 48)               // mayor activacion: salida de la capa 0
+#define P_BYTES (16 * 50 * 50)               // mayor entrada con borde: capa 1 (16 x 48 x 48)
+
+#ifdef EYENET_BUF_ADDR
+// En Cheshire, en DRAM a una direccion fija (112 KB): no caben en la SPM
+#define en_a   ((uint8_t *)(EYENET_BUF_ADDR))
+#define en_b   ((uint8_t *)(EYENET_BUF_ADDR + 0x9000))
+#define en_pad ((uint8_t *)(EYENET_BUF_ADDR + 0x12000))
+#else
+static uint8_t en_a[A_BYTES], en_b[A_BYTES], en_pad[P_BYTES];
+#endif
+
+int eyenet_use_ref = 0;
+uint64_t (*eyenet_clock)(void) = 0;
+
+static inline uint8_t rq(int32_t acc, int32_t m, uint8_t sh) {
+    int64_t v = ((int64_t)acc * m + ((int64_t)1 << (sh - 1))) >> sh;
+    return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+}
+
+static uint32_t en_checksum(const uint8_t *a, int n) {
+    uint32_t s = 0;
+    for (int i = 0; i < n; ++i) s += (uint32_t)a[i] * (uint32_t)(i % 251 + 1);
+    return s;
+}
+
+// ------------------------------------------------------------- referencia
+// Convolucion directa generica (cualquier tipo), con comprobacion de bordes
+static void layer_ref(const eyenet_layer_t *L, const uint8_t *x, uint8_t *y, int32_t *yout) {
+    const int H = L->hin, Ho = L->hout, s = L->stride;
+    const int k = L->type == EYENET_PW ? 1 : 3, p = k / 2;
+    for (int o = 0; o < L->cout; ++o)
+        for (int r = 0; r < Ho; ++r)
+            for (int c = 0; c < Ho; ++c) {
+                int32_t acc = L->b[o];
+                int c0 = L->type == EYENET_DW3 ? o : 0;
+                int c1 = L->type == EYENET_DW3 ? o + 1 : L->cin;
+                for (int ci = c0; ci < c1; ++ci)
+                    for (int ky = 0; ky < k; ++ky)
+                        for (int kx = 0; kx < k; ++kx) {
+                            int rr = r * s + ky - p, cc = c * s + kx - p;
+                            if (rr < 0 || rr >= H || cc < 0 || cc >= H) continue;
+                            int wi = L->type == EYENET_PW ? o * L->cin + ci
+                                   : (L->type == EYENET_DW3 ? o * 9 : (o * L->cin + ci) * 9) + ky * 3 + kx;
+                            acc += (int32_t)x[(ci * H + rr) * H + cc] * L->w[wi];
+                        }
+                if (L->m) y[(o * Ho + r) * Ho + c] = rq(acc, L->m[o], L->sh[o]);
+                else yout[(o * Ho + r) * Ho + c] = acc;
+            }
+}
+
+// ------------------------------------------------------------- optimizado
+// copia C canales H x H a en_pad con un borde de ceros: (H + 2) x (H + 2)
+static void pad_copy(const uint8_t *x, int C, int H) {
+    const int PW = H + 2;
+    for (int ci = 0; ci < C; ++ci) {
+        uint8_t *p = en_pad + ci * PW * PW;
+        for (int c = 0; c < PW; ++c) p[c] = 0, p[(PW - 1) * PW + c] = 0;
+        for (int r = 0; r < H; ++r) {
+            uint8_t *d = p + (r + 1) * PW;
+            const uint8_t *s = x + (ci * H + r) * H;
+            d[0] = 0;
+            d[H + 1] = 0;
+            for (int c = 0; c < H; ++c) d[c + 1] = s[c];
+        }
+    }
+}
+
+// 3x3 de un canal (padded) con 9 pesos -> salida Ho x Ho recuantizada
+static void k3_channel(const uint8_t *p, int PW, int Ho, int s, const int8_t *k, int32_t bias,
+                       int32_t m, uint8_t sh, uint8_t *y) {
+    const int32_t w0 = k[0], w1 = k[1], w2 = k[2], w3 = k[3], w4 = k[4];
+    const int32_t w5 = k[5], w6 = k[6], w7 = k[7], w8 = k[8];
+    for (int r = 0; r < Ho; ++r) {
+        const uint8_t *r0 = p + r * s * PW, *r1 = r0 + PW, *r2 = r1 + PW;
+        uint8_t *yr = y + r * Ho;
+        if (s == 1) {                         // ventana deslizante: 3 cargas por pixel
+            int32_t a0 = r0[0], a1 = r0[1], b0 = r1[0], b1 = r1[1], c0 = r2[0], c1 = r2[1];
+            for (int c = 0; c < Ho; ++c) {
+                int32_t a2 = r0[c + 2], b2 = r1[c + 2], c2 = r2[c + 2];
+                int32_t acc = bias + w0 * a0 + w1 * a1 + w2 * a2 + w3 * b0 + w4 * b1 + w5 * b2
+                            + w6 * c0 + w7 * c1 + w8 * c2;
+                yr[c] = rq(acc, m, sh);
+                a0 = a1; a1 = a2; b0 = b1; b1 = b2; c0 = c1; c1 = c2;
+            }
+        } else {                              // stride 2: la columna 2 de un pixel es la 0 del siguiente
+            int32_t a0 = r0[0], b0 = r1[0], c0 = r2[0];
+            for (int c = 0; c < Ho; ++c) {
+                const int q = 2 * c;
+                int32_t a1 = r0[q + 1], a2 = r0[q + 2];
+                int32_t b1 = r1[q + 1], b2 = r1[q + 2];
+                int32_t c1 = r2[q + 1], c2 = r2[q + 2];
+                int32_t acc = bias + w0 * a0 + w1 * a1 + w2 * a2 + w3 * b0 + w4 * b1 + w5 * b2
+                            + w6 * c0 + w7 * c1 + w8 * c2;
+                yr[c] = rq(acc, m, sh);
+                a0 = a2; b0 = b2; c0 = c2;
+            }
+        }
+    }
+}
+
+static void layer_conv3(const eyenet_layer_t *L, const uint8_t *x, uint8_t *y) {
+    pad_copy(x, 1, L->hin);
+    const int PW = L->hin + 2, Ho = L->hout;
+    for (int o = 0; o < L->cout; ++o)
+        k3_channel(en_pad, PW, Ho, L->stride, L->w + o * 9, L->b[o], L->m[o], L->sh[o],
+                   y + o * Ho * Ho);
+}
+
+static void layer_dw3(const eyenet_layer_t *L, const uint8_t *x, uint8_t *y) {
+    pad_copy(x, L->cin, L->hin);
+    const int PW = L->hin + 2, Ho = L->hout;
+    for (int ch = 0; ch < L->cin; ++ch)
+        k3_channel(en_pad + ch * PW * PW, PW, Ho, L->stride, L->w + ch * 9, L->b[ch], L->m[ch],
+                   L->sh[ch], y + ch * Ho * Ho);
+}
+
+// 1x1: "output stationary", 4 canales de salida x 2 pixeles a la vez: cada peso cargado se
+// usa 2 veces y cada pixel 4; los 8 acumuladores quedan en registros en todo el bucle de canales
+static inline void pw_store(const eyenet_layer_t *L, int o, int i, int32_t s, uint8_t *y,
+                            int32_t *yout, int HW) {
+    if (L->m) y[o * HW + i] = rq(s, L->m[o], L->sh[o]);
+    else yout[o * HW + i] = s;
+}
+
+static void layer_pw(const eyenet_layer_t *L, const uint8_t *x, uint8_t *y, int32_t *yout) {
+    const int C = L->cin, O = L->cout, HW = L->hin * L->hin;   // HW par (576, 144)
+    int o = 0;
+    for (; o + 4 <= O; o += 4) {
+        const int8_t *w0 = L->w + o * C, *w1 = w0 + C, *w2 = w1 + C, *w3 = w2 + C;
+        const int32_t b0 = L->b[o], b1 = L->b[o + 1], b2 = L->b[o + 2], b3 = L->b[o + 3];
+        for (int i = 0; i < HW; i += 2) {
+            int32_t s0 = b0, s1 = b1, s2 = b2, s3 = b3;
+            int32_t t0 = b0, t1 = b1, t2 = b2, t3 = b3;
+            const uint8_t *xp = x + i;
+            for (int ci = 0; ci < C; ++ci, xp += HW) {
+                int32_t u = xp[0], v = xp[1];
+                int32_t k0 = w0[ci], k1 = w1[ci], k2 = w2[ci], k3 = w3[ci];
+                s0 += k0 * u; s1 += k1 * u; s2 += k2 * u; s3 += k3 * u;
+                t0 += k0 * v; t1 += k1 * v; t2 += k2 * v; t3 += k3 * v;
+            }
+            pw_store(L, o, i, s0, y, yout, HW);     pw_store(L, o, i + 1, t0, y, yout, HW);
+            pw_store(L, o + 1, i, s1, y, yout, HW); pw_store(L, o + 1, i + 1, t1, y, yout, HW);
+            pw_store(L, o + 2, i, s2, y, yout, HW); pw_store(L, o + 2, i + 1, t2, y, yout, HW);
+            pw_store(L, o + 3, i, s3, y, yout, HW); pw_store(L, o + 3, i + 1, t3, y, yout, HW);
+        }
+    }
+    for (; o < O; ++o) {                      // resto (la ultima capa tiene 3 salidas)
+        const int8_t *wo = L->w + o * C;
+        for (int i = 0; i < HW; ++i) {
+            int32_t s = L->b[o];
+            for (int ci = 0; ci < C; ++ci) s += wo[ci] * (int32_t)x[ci * HW + i];
+            if (L->m) y[o * HW + i] = rq(s, L->m[o], L->sh[o]);
+            else yout[o * HW + i] = s;
+        }
+    }
+}
+
+void eyenet_run(const uint8_t *in, int32_t *out, eyenet_trace_t *t) {
+    const uint8_t *x = in;
+    uint8_t *bufs[2] = {en_a, en_b};
+    for (int i = 0; i < EYENET_NLAYERS; ++i) {
+        const eyenet_layer_t *L = &EYENET_LAYERS[i];
+        uint8_t *y = bufs[i & 1];
+        uint64_t t0 = (t && eyenet_clock) ? eyenet_clock() : 0;
+        if (eyenet_use_ref) layer_ref(L, x, y, out);
+        else if (L->type == EYENET_CONV3) layer_conv3(L, x, y);
+        else if (L->type == EYENET_DW3) layer_dw3(L, x, y);
+        else layer_pw(L, x, y, out);
+        if (t && eyenet_clock && i < 16) t->cyc[i] = eyenet_clock() - t0;
+        if (t && L->m && i < 16) t->ck[i] = en_checksum(y, L->cout * L->hout * L->hout);
+        x = y;
+    }
+}
+
+// ------------------------------------------------------------ decodificacion
+static float sigmoid(float v) {               // sin libm: exp por cuadrados (error < 0.1 %)
+    if (v > 20.0f) v = 20.0f;
+    if (v < -20.0f) v = -20.0f;
+    float y = -v / 256.0f;
+    float e = 1.0f + y * (1.0f + y * (0.5f + y * (1.0f / 6.0f)));
+    for (int i = 0; i < 8; ++i) e *= e;
+    return 1.0f / (1.0f + e);
+}
+
+int eyenet_decode(const int32_t *out, eyenet_det_t *d, int max_det) {
+    const int G = EYENET_GRID;
+    const int32_t *heat = out, *dx = out + G * G, *dy = out + 2 * G * G;
+    int n = 0;
+    for (int y = 0; y < G; ++y)
+        for (int x = 0; x < G; ++x) {
+            int32_t v = heat[y * G + x];
+            if (v < EYENET_HEAT_ACC_THR) continue;
+            int peak = 1;                     // maximo local 3x3 (empates incluidos, como decode)
+            for (int yy = y - 1; yy <= y + 1 && peak; ++yy)
+                for (int xx = x - 1; xx <= x + 1; ++xx)
+                    if (yy >= 0 && yy < G && xx >= 0 && xx < G && heat[yy * G + xx] > v) {
+                        peak = 0;
+                        break;
+                    }
+            if (!peak || n >= max_det) continue;
+            d[n].x = (x + sigmoid(dx[y * G + x] * EYENET_OUT_SCALE[1])) * EYENET_CELL;
+            d[n].y = (y + sigmoid(dy[y * G + x] * EYENET_OUT_SCALE[2])) * EYENET_CELL;
+            d[n].score = sigmoid(v * EYENET_OUT_SCALE[0]);
+            ++n;
+        }
+    return n;
+}
+
+int eyenet_pick_pair(const eyenet_det_t *d, int n, eyenet_det_t e[2]) {
+    float best = -1.0f;
+    for (int i = 0; i < n; ++i)
+        for (int j = i + 1; j < n; ++j) {
+            float ddx = d[j].x - d[i].x, ddy = d[j].y - d[i].y;
+            float d2 = ddx * ddx + ddy * ddy;
+            if (d2 < 8.0f * 8.0f || d2 > 32.0f * 32.0f) continue;
+            if (ddy * ddy > 0.35f * 0.35f * d2) continue;
+            float s = d[i].score + d[j].score;
+            if (s > best) {
+                best = s;
+                int l = d[i].x <= d[j].x ? i : j;   // e[0] = ojo de la izquierda de la imagen
+                e[0] = d[l];
+                e[1] = d[l == i ? j : i];
+            }
+        }
+    return best >= 0.0f;
+}

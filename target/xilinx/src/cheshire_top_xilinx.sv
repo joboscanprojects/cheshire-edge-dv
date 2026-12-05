@@ -98,6 +98,16 @@ module cheshire_top_xilinx import cheshire_pkg::*; #(
 `endif
 `endif
 
+`ifdef USE_ARDUCAM
+  // ArduCAM Mini 5MP Plus on PMOD JC: SPI (SPI host CS1) + second copy of the I2C bus
+  inout  wire         cam_scl_io,
+  inout  wire         cam_sda_io,
+  output logic        cam_cs_n,
+  output logic        cam_sck,
+  output logic        cam_mosi,
+  input  logic        cam_miso,
+`endif
+
 `ifdef USE_DDR4
   `DDR4_INTF(Ddr4CsNWidth, Ddr4DmDbiNWidth, Ddr4DqWidth, Ddr4DqsWidth)
 `endif
@@ -264,6 +274,7 @@ module cheshire_top_xilinx import cheshire_pkg::*; #(
   logic i2c_scl_soc_in;
   logic i2c_sda_en;
   logic i2c_scl_en;
+  logic i2c_scl_pad_in, i2c_sda_pad_in;
 
 `ifdef USE_I2C
   IOBUF #(
@@ -272,7 +283,7 @@ module cheshire_top_xilinx import cheshire_pkg::*; #(
     .IOSTANDARD   ( "DEFAULT" ),
     .SLEW         ( "FAST"    )
   ) i_scl_iobuf (
-    .O  ( i2c_scl_soc_in  ),
+    .O  ( i2c_scl_pad_in  ),
     .IO ( i2c_scl_io      ),
     .I  ( i2c_scl_soc_out ),
     .T  ( ~i2c_scl_en     )
@@ -284,11 +295,48 @@ module cheshire_top_xilinx import cheshire_pkg::*; #(
     .IOSTANDARD   ( "DEFAULT" ),
     .SLEW         ( "FAST"    )
   ) i_sda_iobuf (
-    .O  ( i2c_sda_soc_in  ),
+    .O  ( i2c_sda_pad_in  ),
     .IO ( i2c_sda_io      ),
     .I  ( i2c_sda_soc_out ),
     .T  ( ~i2c_sda_en     )
   );
+
+`ifdef USE_ARDUCAM
+  // Same I2C bus driven on a second PMOD (camera). Both segments are driven
+  // identically; the SoC sees the wired-AND of both, so ACKs, read data and
+  // clock stretching from a device on either PMOD reach the I2C host.
+  logic i2c_scl_cam_in, i2c_sda_cam_in;
+
+  IOBUF #(
+    .DRIVE        ( 12        ),
+    .IBUF_LOW_PWR ( "FALSE"   ),
+    .IOSTANDARD   ( "DEFAULT" ),
+    .SLEW         ( "FAST"    )
+  ) i_cam_scl_iobuf (
+    .O  ( i2c_scl_cam_in  ),
+    .IO ( cam_scl_io      ),
+    .I  ( i2c_scl_soc_out ),
+    .T  ( ~i2c_scl_en     )
+  );
+
+  IOBUF #(
+    .DRIVE        ( 12        ),
+    .IBUF_LOW_PWR ( "FALSE"   ),
+    .IOSTANDARD   ( "DEFAULT" ),
+    .SLEW         ( "FAST"    )
+  ) i_cam_sda_iobuf (
+    .O  ( i2c_sda_cam_in  ),
+    .IO ( cam_sda_io      ),
+    .I  ( i2c_sda_soc_out ),
+    .T  ( ~i2c_sda_en     )
+  );
+
+  assign i2c_scl_soc_in = i2c_scl_pad_in & i2c_scl_cam_in;
+  assign i2c_sda_soc_in = i2c_sda_pad_in & i2c_sda_cam_in;
+`else
+  assign i2c_scl_soc_in = i2c_scl_pad_in;
+  assign i2c_sda_soc_in = i2c_sda_pad_in;
+`endif
 `endif
 
   ///////////////
@@ -303,8 +351,16 @@ module cheshire_top_xilinx import cheshire_pkg::*; #(
   logic [3:0] spi_sd_sd_in, spi_sd_spih_in;
 
   // Choose SoC input based on chip select
+  // CS1 input: QSPI flash, or ArduCAM MISO on SD[1] when the camera is used
+  logic [3:0] spi_sd_cs1_in;
+`ifdef USE_ARDUCAM
+  assign spi_sd_cs1_in = {2'b00, cam_miso, 1'b0};
+`else
+  assign spi_sd_cs1_in = spi_sd_spih_in;
+`endif
+
   assign spi_sd_soc_in =
-    ({4{~spi_cs_soc[0]}} & spi_sd_sd_in) | ({4{~spi_cs_soc[1]}} & spi_sd_spih_in);
+    ({4{~spi_cs_soc[0]}} & spi_sd_sd_in) | ({4{~spi_cs_soc[1]}} & spi_sd_cs1_in);
 
   logic spi_sck_en;
   logic [1:0] spi_cs_en;
@@ -419,8 +475,14 @@ module cheshire_top_xilinx import cheshire_pkg::*; #(
   ) i_spih_csb_iobuf (
     .O  (  ),
     .IO ( spih_csb_o ),
+`ifdef USE_ARDUCAM
+    // CS1 is given to the camera: keep the configuration flash deselected
+    .I  ( 1'b1 ),
+    .T  ( 1'b0 )
+`else
     .I  ( spi_cs_soc [1] ),
     .T  ( ~spi_cs_en [1] )
+`endif
   );
 
   for (genvar i = 0; i < 4; ++i) begin : gen_qspi_iobufs
@@ -437,6 +499,17 @@ module cheshire_top_xilinx import cheshire_pkg::*; #(
     );
   end
 `endif
+`endif
+
+  ///////////////
+  //  ArduCAM  //
+  ///////////////
+
+`ifdef USE_ARDUCAM
+  // SPI mode 0: idle SCK low, CS high when not driven
+  assign cam_cs_n = spi_cs_en[1] ? spi_cs_soc[1]     : 1'b1;
+  assign cam_sck  = spi_sck_en   ? spi_sck_soc       : 1'b0;
+  assign cam_mosi = spi_sd_en[0] ? spi_sd_soc_out[0] : 1'b0;
 `endif
 
   ///////////
