@@ -53,3 +53,8 @@ target/xilinx/build
 target/xilinx/out
 target/xilinx/scripts/add_sources.*
 vivado*
+
+# cheshire-edge-dv
+*.log
+__pycache__/
+pytorch/
