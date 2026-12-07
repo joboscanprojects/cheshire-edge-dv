@@ -58,3 +58,4 @@ vivado*
 *.log
 __pycache__/
 pytorch/
+tb/sim/build/
