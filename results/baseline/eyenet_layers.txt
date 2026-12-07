@@ -1,0 +1,44 @@
+ /\___/\       Boot mode:       1
+( o   o )      Real-time clock: 1000000 Hz
+(  =^=  )      System clock:    50040000 Hz
+(        )     Read global ptr: 0x02001a1c
+(    P    )    Read pointer:    0x020012d5
+(  U # L   )   Read argument:   0x1001ff98
+(    P      )
+(           ))))))))))
+
+[ZSL] Copy device tree (part 1, LBA 128-159) to 0x80800000... OK
+[ZSL] Copy firmware (part 2, LBA 2048-2163) to 0x80000000... OK
+[ZSL] Launch firmware at 80000000 with device tree at 80800000
+
+== Detector de ojos INT8 en CVA6 ==  core 50 MHz
+
+-- kernels referencia (v1) --
+golden 0: 2 ojos (46,49 100%) (58,50 100%), pareja OK  bit a bit OK
+golden 1: 2 ojos (45,33 100%) (60,33 100%), pareja OK  bit a bit OK
+selftest detector: 2/2 vectores identicos
+inferencia: 233912 kciclos = 4660 ms, 67.6 ciclos/MAC (3.46 MMAC)
+
+-- kernels optimizados (v2) --
+golden 0: 2 ojos (46,49 100%) (58,50 100%), pareja OK  bit a bit OK
+golden 1: 2 ojos (45,33 100%) (60,33 100%), pareja OK  bit a bit OK
+selftest detector: 2/2 vectores identicos
+inferencia: 20808 kciclos = 414 ms, 6.0 ciclos/MAC (3.46 MMAC)
+
+mejora: x11.2
+
+capa tipo     entrada        salida        kciclos  ciclos/MAC
+ 0   conv3x3   1x96x96  -> 16x48x48     1901  5.7
+ 1   dw3x3    16x48x48  -> 16x24x24      876  10.5
+ 2   pw1x1    16x24x24  -> 32x24x24     1957  6.6
+ 3   dw3x3    32x24x24  -> 32x24x24     1383  8.3
+ 4   pw1x1    32x24x24  -> 32x24x24     3359  5.6
+ 5   dw3x3    32x24x24  -> 32x12x12      430  10.3
+ 6   pw1x1    32x12x12  -> 64x12x12     1665  5.6
+ 7   dw3x3    64x12x12  -> 64x12x12      713  8.5
+ 8   pw1x1    64x12x12  -> 64x12x12     3038  5.1
+ 9   dw3x3    64x12x12  -> 64x12x12      710  8.5
+10   pw1x1    64x12x12  -> 64x12x12     3037  5.1
+11   pw1x1    64x12x12  -> 32x12x12     1518  5.1
+12   pw1x1    32x12x12  ->  3x12x12      119  8.6
+RESULTADO: OK
