@@ -19,3 +19,10 @@ Differences found along the way are recorded here.
     source /tools/Xilinx/2025.1/Vivado/settings64.sh   # separate terminal
     make xsim TB=hello TEST=hello_test
     make both FAIL=1    # injected error, must report FAIL on both
+
+## Results
+
+| Test | Verilator 5.048 | xsim 2025.1 | Notes |
+|---|---|---|---|
+| `hello` | PASS / FAIL (injected) | PASS / FAIL (injected) | |
+| `uart` loopback, DLL=8 | PASS | PASS | Identical byte arrival times (27.43 us … 140.05 us) |
