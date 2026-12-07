@@ -94,11 +94,21 @@ set_output_delay -max -clock $soc_clk [expr { 0.063 * $SOC_TCK }] [ \
 # I2C High-speed mode is 3.2 Mb/s
 set I2C_IO_SPEED 312.5
 
-set_max_delay [expr { $I2C_IO_SPEED * 0.35 }] -from [get_ports {i2c_scl_io i2c_sda_io}]
-set_false_path -hold -from [get_ports {i2c_scl_io i2c_sda_io}]
+set_max_delay [expr { $I2C_IO_SPEED * 0.35 }] -from [get_ports {i2c_scl_io i2c_sda_io cam_scl_io cam_sda_io}]
+set_false_path -hold -from [get_ports {i2c_scl_io i2c_sda_io cam_scl_io cam_sda_io}]
 
-set_max_delay [expr { $I2C_IO_SPEED * 0.35 }] -to [get_ports {i2c_scl_io i2c_sda_io}]
-set_false_path -hold -to [get_ports {i2c_scl_io i2c_sda_io}]
+set_max_delay [expr { $I2C_IO_SPEED * 0.35 }] -to [get_ports {i2c_scl_io i2c_sda_io cam_scl_io cam_sda_io}]
+set_false_path -hold -to [get_ports {i2c_scl_io i2c_sda_io cam_scl_io cam_sda_io}]
+
+#######
+# SPI #
+#######
+
+set_input_delay -min -clock $soc_clk [expr { 0.10 * $SOC_TCK }] [get_ports {sd_d_* sd_cd_i spih_sd_* cam_miso}]
+set_input_delay -max -clock $soc_clk [expr { 0.35 * $SOC_TCK }] [get_ports {sd_d_* sd_cd_i spih_sd_* cam_miso}]
+set_output_delay -min -clock $soc_clk [expr { 0.020 * $SOC_TCK }] [get_ports {sd_d_* sd_*_o spih_sd_* spih_csb_o cam_cs_n cam_mosi cam_sck}]
+set_output_delay -max -clock $soc_clk [expr { 0.063 * $SOC_TCK }] [get_ports {sd_d_* sd_*_o spih_sd_* spih_csb_o cam_cs_n cam_mosi cam_sck}]
+
 
 #######
 # USB #
@@ -206,8 +216,21 @@ set_property -dict { PACKAGE_PIN W29   IOSTANDARD LVCMOS33 } [get_ports { jtag_t
 set_property -dict { PACKAGE_PIN Y29   IOSTANDARD LVCMOS33 } [get_ports { jtag_trst_ni }]; #IO_L4N_T0_13 Sch=prog_d[4]
 
 # I2C Bus
-set_property -dict { PACKAGE_PIN AE30  IOSTANDARD LVCMOS33 } [get_ports { i2c_scl_io }]; #IO_L16P_T2_13 Sch=sys_scl
-set_property -dict { PACKAGE_PIN AF30  IOSTANDARD LVCMOS33 } [get_ports { i2c_sda_io }]; #IO_L16N_T2_13 Sch=sys_sda
+# set_property -dict { PACKAGE_PIN AE30  IOSTANDARD LVCMOS33 } [get_ports { i2c_scl_io }]; #IO_L16P_T2_13 Sch=sys_scl
+# set_property -dict { PACKAGE_PIN AF30  IOSTANDARD LVCMOS33 } [get_ports { i2c_sda_io }]; #IO_L16N_T2_13 Sch=sys_sda
+
+# I2C Bus -> PMOD JB (VL53L5CX)
+set_property -dict { PACKAGE_PIN V29  IOSTANDARD LVCMOS33  PULLUP true } [get_ports { i2c_scl_io }]; # JB1
+set_property -dict { PACKAGE_PIN V30  IOSTANDARD LVCMOS33  PULLUP true } [get_ports { i2c_sda_io }]; # JB2
+
+## ArduCAM Mini 5MP Plus -> PMOD JC (I2C duplicado + SPI con CS1)
+set_property -dict { PACKAGE_PIN AC26 IOSTANDARD LVCMOS33 PULLUP true } [get_ports { cam_scl_io }]; # JC1
+set_property -dict { PACKAGE_PIN AJ27 IOSTANDARD LVCMOS33 PULLUP true } [get_ports { cam_sda_io }]; # JC2
+set_property -dict { PACKAGE_PIN AD26 IOSTANDARD LVCMOS33 } [get_ports { cam_cs_n }]; # JC7
+set_property -dict { PACKAGE_PIN AG30 IOSTANDARD LVCMOS33 } [get_ports { cam_mosi }]; # JC8
+set_property -dict { PACKAGE_PIN AK30 IOSTANDARD LVCMOS33 } [get_ports { cam_miso }]; # JC9
+set_property -dict { PACKAGE_PIN AK28 IOSTANDARD LVCMOS33 } [get_ports { cam_sck  }]; # JC10
+## GND -> JC11, VCC 3V3 -> JC12
 
 # PMOD Header JA (USB 1.1 Adapter)
 set_property -dict { PACKAGE_PIN U27   IOSTANDARD LVCMOS33 } [get_ports { usb_dm_io[3] }]; #IO_L13P_T2_MRCC_14 Sch=ja_p[1]
