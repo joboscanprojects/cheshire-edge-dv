@@ -1,0 +1,41 @@
+ /\___/\       Boot mode:       1
+( o   o )      Real-time clock: 1000000 Hz
+(  =^=  )      System clock:    50175000 Hz
+(        )     Read global ptr: 0x02001a1c
+(    P    )    Read pointer:    0x020012d5
+(  U # L   )   Read argument:   0x1001ff98
+(    P      )
+(           ))))))))))
+
+[ZSL] Copy device tree (part 1, LBA 128-159) to 0x80800000... OK
+[ZSL] Copy firmware (part 2, LBA 2048-2139) to 0x80000000... OK
+[ZSL] Launch firmware at 80000000 with device tree at 80800000
+
+== Clasificador de ojos INT8 en CVA6 ==  core 50 MHz
+
+-- conv referencia (v1) --
+golden 0: etiqueta 0, clase 0, p(cerrados) 1%  bit a bit OK
+golden 1: etiqueta 0, clase 0, p(cerrados) 1%  bit a bit OK
+golden 2: etiqueta 0, clase 0, p(cerrados) 1%  bit a bit OK
+golden 3: etiqueta 0, clase 0, p(cerrados) 1%  bit a bit OK
+golden 4: etiqueta 1, clase 1, p(cerrados) 99%  bit a bit OK
+golden 5: etiqueta 1, clase 1, p(cerrados) 98%  bit a bit OK
+golden 6: etiqueta 1, clase 1, p(cerrados) 98%  bit a bit OK
+golden 7: etiqueta 1, clase 1, p(cerrados) 98%  bit a bit OK
+selftest clasificador: 8/8 vectores identicos
+inferencia: 44763 kciclos = 891.4 ms, 27.5 ciclos/MAC (1.62 MMAC)
+
+-- conv optimizada (v2) --
+golden 0: etiqueta 0, clase 0, p(cerrados) 1%  bit a bit OK
+golden 1: etiqueta 0, clase 0, p(cerrados) 1%  bit a bit OK
+golden 2: etiqueta 0, clase 0, p(cerrados) 1%  bit a bit OK
+golden 3: etiqueta 0, clase 0, p(cerrados) 1%  bit a bit OK
+golden 4: etiqueta 1, clase 1, p(cerrados) 99%  bit a bit OK
+golden 5: etiqueta 1, clase 1, p(cerrados) 98%  bit a bit OK
+golden 6: etiqueta 1, clase 1, p(cerrados) 98%  bit a bit OK
+golden 7: etiqueta 1, clase 1, p(cerrados) 98%  bit a bit OK
+selftest clasificador: 8/8 vectores identicos
+inferencia: 9114 kciclos = 181.5 ms, 5.6 ciclos/MAC (1.62 MMAC)
+
+mejora: x4.9
+RESULTADO: OK
