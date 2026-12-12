@@ -45,6 +45,8 @@ sources:
   - hw/regs/cheshire_soc_regs.sv
   - hw/cheshire_idma_wrap.sv
   - hw/cheshire_pkg.sv
+  - hw/cvxif/compressed_instr_decoder.sv
+  - hw/cvxif/copro_alu.sv
   - hw/cheshire_soc.sv
 
   - target: any(simulation, test)

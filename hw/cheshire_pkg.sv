@@ -490,7 +490,7 @@ package cheshire_pkg;
     ret.AxiDataWidth          = cfg.AxiDataWidth;
     ret.AxiIdWidth            = Cva6IdWidth;
     ret.AxiUserWidth          = cfg.AxiUserWidth;
-    ret.CvxifEn               = 0;
+    ret.CvxifEn               = 1;   // P3: coprocesador CV-X-IF (cvxif_example_coprocessor)
     ret.DmBaseAddress         = EXTROM_BASE_ADDR;
     ret.HaltAddress           = 'h800; // Relative to EXTROM_BASE_ADDR
     ret.ExceptionAddress      = 'h810; // Relative to EXTROM_BASE_ADDR

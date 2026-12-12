@@ -112,6 +112,7 @@ module cheshire_soc import cheshire_pkg::*; #(
   `include "common_cells/registers.svh"
   `include "common_cells/assertions.svh"
   `include "cheshire/typedef.svh"
+  `include "cvxif_types.svh"
 
   // Declare interface types internally
   `CHESHIRE_TYPEDEF_ALL(, Cfg)
@@ -588,6 +589,22 @@ module cheshire_soc import cheshire_pkg::*; #(
 
   localparam config_pkg::cva6_user_cfg_t Cva6Cfg = gen_cva6_cfg(Cfg);
 
+  // CV-X-IF (P3): tipos de la interfaz de coprocesador, iguales a los de ariane.sv del CVA6
+  localparam config_pkg::cva6_cfg_t Cva6BuildCfg = build_config_pkg::build_config(Cva6Cfg);
+  typedef `READREGFLAGS_T(Cva6BuildCfg)                       cvxif_readregflags_t;
+  typedef `WRITEREGFLAGS_T(Cva6BuildCfg)                      cvxif_writeregflags_t;
+  typedef `ID_T(Cva6BuildCfg)                                 cvxif_id_t;
+  typedef `HARTID_T(Cva6BuildCfg)                             cvxif_hartid_t;
+  typedef `X_COMPRESSED_REQ_T(Cva6BuildCfg, cvxif_hartid_t)   x_compressed_req_t;
+  typedef `X_COMPRESSED_RESP_T(Cva6BuildCfg)                  x_compressed_resp_t;
+  typedef `X_ISSUE_REQ_T(Cva6BuildCfg, cvxif_hartid_t, cvxif_id_t) x_issue_req_t;
+  typedef `X_ISSUE_RESP_T(Cva6BuildCfg, cvxif_writeregflags_t, cvxif_readregflags_t) x_issue_resp_t;
+  typedef `X_REGISTER_T(Cva6BuildCfg, cvxif_hartid_t, cvxif_id_t, cvxif_readregflags_t) x_register_t;
+  typedef `X_COMMIT_T(Cva6BuildCfg, cvxif_hartid_t, cvxif_id_t) x_commit_t;
+  typedef `X_RESULT_T(Cva6BuildCfg, cvxif_hartid_t, cvxif_id_t, cvxif_writeregflags_t) x_result_t;
+  typedef `CVXIF_REQ_T(Cva6BuildCfg, x_compressed_req_t, x_issue_req_t, x_register_t, x_commit_t) cvxif_req_t;
+  typedef `CVXIF_RESP_T(Cva6BuildCfg, x_compressed_resp_t, x_issue_resp_t, x_result_t) cvxif_resp_t;
+
   // Boot from boot ROM only if available, otherwise from platform ROM
   localparam logic [63:0] BootAddr = 64'(Cfg.Bootrom ? BOOTROM_BASE_ADDR : Cfg.PlatformRom);
 
@@ -629,15 +646,32 @@ module cheshire_soc import cheshire_pkg::*; #(
     logic              clic_irq_v;
     logic [5:0]        clic_irq_vsid;
 
+    // CV-X-IF del nucleo i
+    cvxif_req_t  cvxif_req;
+    cvxif_resp_t cvxif_resp;
+
     cva6 #(
-      .CVA6Cfg        ( build_config_pkg::build_config(Cva6Cfg) ),
+      .CVA6Cfg        ( Cva6BuildCfg ),
       .axi_ar_chan_t  ( axi_cva6_ar_chan_t ),
       .axi_aw_chan_t  ( axi_cva6_aw_chan_t ),
       .axi_w_chan_t   ( axi_cva6_w_chan_t  ),
       .b_chan_t       ( axi_cva6_b_chan_t  ),
       .r_chan_t       ( axi_cva6_r_chan_t  ),
       .noc_req_t      ( axi_cva6_req_t ),
-      .noc_resp_t     ( axi_cva6_rsp_t )
+      .noc_resp_t     ( axi_cva6_rsp_t ),
+      .readregflags_t      ( cvxif_readregflags_t  ),
+      .writeregflags_t     ( cvxif_writeregflags_t ),
+      .id_t                ( cvxif_id_t            ),
+      .hartid_t            ( cvxif_hartid_t        ),
+      .x_compressed_req_t  ( x_compressed_req_t    ),
+      .x_compressed_resp_t ( x_compressed_resp_t   ),
+      .x_issue_req_t       ( x_issue_req_t         ),
+      .x_issue_resp_t      ( x_issue_resp_t        ),
+      .x_register_t        ( x_register_t          ),
+      .x_commit_t          ( x_commit_t            ),
+      .x_result_t          ( x_result_t            ),
+      .cvxif_req_t         ( cvxif_req_t           ),
+      .cvxif_resp_t        ( cvxif_resp_t          )
     ) i_core_cva6 (
       .clk_i,
       .rst_ni,
@@ -658,11 +692,39 @@ module cheshire_soc import cheshire_pkg::*; #(
       .clic_kill_req_i  ( clic_irq_kill_req ),
       .clic_kill_ack_o  ( clic_irq_kill_ack ),
       .rvfi_probes_o    ( ),
-      .cvxif_req_o      ( ),
-      .cvxif_resp_i     ( '0 ),
+      .cvxif_req_o      ( cvxif_req  ),
+      .cvxif_resp_i     ( cvxif_resp ),
       .noc_req_o        ( core_out_req ),
       .noc_resp_i       ( core_out_rsp )
     );
+
+    // Coprocesador CV-X-IF (paso 1: el de ejemplo del CVA6, como en ariane.sv)
+    if (Cva6Cfg.CvxifEn) begin : gen_cvxif
+      cvxif_example_coprocessor #(
+        .NrRgprPorts         ( Cva6BuildCfg.NrRgprPorts ),
+        .XLEN                ( Cva6BuildCfg.XLEN        ),
+        .readregflags_t      ( cvxif_readregflags_t  ),
+        .writeregflags_t     ( cvxif_writeregflags_t ),
+        .id_t                ( cvxif_id_t            ),
+        .hartid_t            ( cvxif_hartid_t        ),
+        .x_compressed_req_t  ( x_compressed_req_t    ),
+        .x_compressed_resp_t ( x_compressed_resp_t   ),
+        .x_issue_req_t       ( x_issue_req_t         ),
+        .x_issue_resp_t      ( x_issue_resp_t        ),
+        .x_register_t        ( x_register_t          ),
+        .x_commit_t          ( x_commit_t            ),
+        .x_result_t          ( x_result_t            ),
+        .cvxif_req_t         ( cvxif_req_t           ),
+        .cvxif_resp_t        ( cvxif_resp_t          )
+      ) i_cvxif_coprocessor (
+        .clk_i,
+        .rst_ni,
+        .cvxif_req_i  ( cvxif_req  ),
+        .cvxif_resp_o ( cvxif_resp )
+      );
+    end else begin : gen_no_cvxif
+      assign cvxif_resp = '0;
+    end
 
     if (Cfg.BusErr) begin : gen_cva6_bus_err
       axi_err_unit_wrap #(
