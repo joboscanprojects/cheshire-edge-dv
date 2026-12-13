@@ -20,6 +20,16 @@
 #define EDGE_REQUANT(acc, ms) ({ uint64_t _r; \
     __asm__(".insn r 0x7b, 1, 0x11, %0, %1, %2" : "=r"(_r) : "r"(acc), "r"(ms)); (uint8_t)_r; })
 
+// Variantes con orden fijo para kernels segmentados a mano: GCC no reordena un asm volatile
+// respecto a otro, asi que cargas e instrucciones del coprocesador salen en el orden del codigo.
+// EDGE_REQUANT_W devuelve la palabra completa (el hardware ya la deja en 0..255): sin andi.
+#define EDGE_DOT8_V(a, w) ({ int64_t _r; \
+    __asm__ volatile(".insn r 0x7b, 1, 0x10, %0, %1, %2" : "=r"(_r) : "r"(a), "r"(w)); _r; })
+#define EDGE_REQUANT_W(acc, ms) ({ uint64_t _r; \
+    __asm__ volatile(".insn r 0x7b, 1, 0x11, %0, %1, %2" : "=r"(_r) : "r"(acc), "r"(ms)); _r; })
+#define EDGE_LD64(p) ({ uint64_t _v; \
+    __asm__ volatile("ld %0, %1" : "=r"(_v) : "m"(*(const uint64_t *)(p))); _v; })
+
 #else
 
 static inline int64_t edge_dot8_soft(uint64_t a, uint64_t w) {
@@ -35,5 +45,8 @@ static inline uint8_t edge_requant_soft(uint64_t acc, uint64_t ms) {
 }
 #define EDGE_DOT8(a, w)       edge_dot8_soft((a), (w))
 #define EDGE_REQUANT(acc, ms) edge_requant_soft((uint64_t)(acc), (ms))
+#define EDGE_DOT8_V(a, w)       edge_dot8_soft((a), (w))
+#define EDGE_REQUANT_W(acc, ms) ((uint64_t)edge_requant_soft((uint64_t)(acc), (ms)))
+#define EDGE_LD64(p)            (*(const uint64_t *)(p))
 
 #endif

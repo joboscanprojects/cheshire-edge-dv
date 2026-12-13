@@ -177,7 +177,17 @@ static void layer_pw(const eyenet_layer_t *L, const uint8_t *x, uint8_t *y, int3
 // Requiere cin multiplo de 8 (16, 32, 64 en EyeNet).
 #include "edge_cvxif.h"
 
-int eyenet_use_cvxif = 3;                    // bit 0: capas 1x1, bit 1: capas 3x3 (conv3 / dw3)
+// Los kernels siguientes ya estan escritos en el orden que conviene al CVA6 (medido en placa con
+// cvxif_tput: carga -> uso 3 ciclos, dot8/requant -> uso 3 ciclos, store 3 ciclos, el resto 1/ciclo).
+// GCC no conoce la latencia de las instrucciones .insn y, al reordenar, pega cada add a su dot8;
+// por eso se desactiva su planificador de instrucciones en estas funciones.
+#if defined(__GNUC__) && !defined(__clang__)
+#define EDGE_KEEP_ORDER __attribute__((optimize("no-schedule-insns", "no-schedule-insns2")))
+#else
+#define EDGE_KEEP_ORDER
+#endif
+
+int eyenet_use_cvxif = 7;   // bit 0: capas 1x1, bit 1: capas 3x3, bit 2: kernels B (segmentados a mano)
 static uint64_t en_wbuf[64 * 64 / 8];        // pesos copiados aqui si no estan alineados a 8
 static uint64_t en_rq[64];                   // operando rs2 de requant por canal de salida
 
@@ -195,25 +205,81 @@ static void pw_to_hwc(const uint8_t *x, uint64_t *xt, int C, int HW) {
     }
 }
 
-// K = cin / 8 constante en cada especializacion: las K palabras del pixel quedan en registros
+// ---- version A (paso 5, 128 ms): 8 pixeles, orden decidido por el compilador
+#define EDGE_PA 8
+static inline __attribute__((always_inline)) void pw_cvx_k_a(const eyenet_layer_t *L,
+        const uint64_t *xt, const uint64_t *w, uint8_t *y, int32_t *yout, int HW, const int K) {
+    const int O = L->cout;
+    for (int o = 0; o < O; ++o) {
+        uint64_t wv[8];
+#pragma GCC unroll 8
+        for (int k = 0; k < K; ++k) wv[k] = w[o * K + k];
+        const int32_t b = L->b[o];
+        for (int i = 0; i < HW; i += EDGE_PA) {
+            const uint64_t *xp = xt + i * K;
+            int64_t acc[EDGE_PA];
+#pragma GCC unroll 8
+            for (int j = 0; j < EDGE_PA; ++j) acc[j] = b;
+#pragma GCC unroll 8
+            for (int k = 0; k < K; ++k)
+#pragma GCC unroll 8
+                for (int j = 0; j < EDGE_PA; ++j) acc[j] += EDGE_DOT8(xp[j * K + k], wv[k]);
+            if (L->m) {
+                const uint64_t rq = en_rq[o];
+                uint64_t pk = 0;
+#pragma GCC unroll 8
+                for (int j = 0; j < EDGE_PA; ++j) pk |= (uint64_t)EDGE_REQUANT(acc[j], rq) << (8 * j);
+                *(uint64_t *)(y + o * HW + i) = pk;
+            } else {
+#pragma GCC unroll 8
+                for (int j = 0; j < EDGE_PA; ++j) yout[o * HW + i + j] = (int32_t)acc[j];
+            }
+        }
+    }
+}
+
+// ---- version B: segmentacion software a mano (cargas y dot8 volatile, orden fijo)
+// K = cin / 8 constante en cada especializacion. Bucle por canal de salida y 4 pixeles a la vez
+// (4 cadenas independientes; con 8 no caben en registros y GCC recurre a la pila), con segmentacion software sobre k:
+//   paso k:  4 dot8 con las palabras ya cargadas | carga de las 8 palabras de k+1 y del peso k+1
+//            | 4 sumas de los resultados de k (listos: hay >= 5 instrucciones entre medias)
+// Los 4 bytes de salida (contiguos en CHW) se escriben con un solo sw.
+#define EDGE_P 4
 static inline __attribute__((always_inline)) void pw_cvx_k(const eyenet_layer_t *L,
         const uint64_t *xt, const uint64_t *w, uint8_t *y, int32_t *yout, int HW, const int K) {
     const int O = L->cout;
-    for (int i = 0; i < HW; ++i) {
-        uint64_t xv[8];
-        for (int k = 0; k < K; ++k) xv[k] = xt[i * K + k];
-        const uint64_t *wr = w;
-        if (L->m) {                          // capas intermedias: requant -> uint8
-            for (int o = 0; o < O; ++o, wr += K) {
-                int64_t acc = L->b[o];
-                for (int k = 0; k < K; ++k) acc += EDGE_DOT8(xv[k], wr[k]);
-                y[o * HW + i] = EDGE_REQUANT(acc, en_rq[o]);
+    for (int o = 0; o < O; ++o) {
+        const uint64_t *wo = w + o * K;
+        const int32_t b = L->b[o];
+        const uint64_t rq = L->m ? en_rq[o] : 0;
+        for (int i = 0; i < HW; i += EDGE_P) {
+            const uint64_t *xp = xt + i * K;
+            uint64_t xa[EDGE_P], wk = EDGE_LD64(wo);
+            int64_t acc[EDGE_P], d[EDGE_P];
+#pragma GCC unroll 8
+            for (int j = 0; j < EDGE_P; ++j) xa[j] = EDGE_LD64(xp + j * K);
+#pragma GCC unroll 8
+            for (int j = 0; j < EDGE_P; ++j) acc[j] = b;
+#pragma GCC unroll 8
+            for (int k = 0; k < K; ++k) {
+#pragma GCC unroll 8
+                for (int j = 0; j < EDGE_P; ++j) d[j] = EDGE_DOT8_V(xa[j], wk);
+                if (k + 1 < K) {
+                    wk = EDGE_LD64(wo + k + 1);
+#pragma GCC unroll 8
+                    for (int j = 0; j < EDGE_P; ++j) xa[j] = EDGE_LD64(xp + j * K + k + 1);
+                }
+#pragma GCC unroll 8
+                for (int j = 0; j < EDGE_P; ++j) acc[j] += d[j];
             }
-        } else {                             // ultima capa: acumuladores int32
-            for (int o = 0; o < O; ++o, wr += K) {
-                int64_t acc = L->b[o];
-                for (int k = 0; k < K; ++k) acc += EDGE_DOT8(xv[k], wr[k]);
-                yout[o * HW + i] = (int32_t)acc;
+            if (L->m) {
+                uint64_t r[EDGE_P];
+#pragma GCC unroll 8
+                for (int j = 0; j < EDGE_P; ++j) r[j] = EDGE_REQUANT_W(acc[j], rq);
+                *(uint32_t *)(y + o * HW + i) = (uint32_t)(r[0] | r[1] << 8 | r[2] << 16 | r[3] << 24);
+            } else {
+#pragma GCC unroll 8
+                for (int j = 0; j < EDGE_P; ++j) yout[o * HW + i + j] = (int32_t)acc[j];
             }
         }
     }
@@ -232,6 +298,14 @@ static void layer_pw_cvxif(const eyenet_layer_t *L, const uint8_t *x, uint8_t *y
     if (L->m)
         for (int o = 0; o < O; ++o) en_rq[o] = EDGE_RQ_OPS(L->m[o], L->sh[o]);
     pw_to_hwc(x, xt, C, HW);
+    if (HW % EDGE_P) { layer_pw(L, x, y, yout); return; }   // (EyeNet: HW = 576 o 144)
+    if (!(eyenet_use_cvxif & 4)) {                       // version A
+        switch (K) {
+            case 2: pw_cvx_k_a(L, xt, w, y, yout, HW, 2); return;
+            case 4: pw_cvx_k_a(L, xt, w, y, yout, HW, 4); return;
+            case 8: pw_cvx_k_a(L, xt, w, y, yout, HW, 8); return;
+        }
+    }
     switch (K) {
         case 2:  pw_cvx_k(L, xt, w, y, yout, HW, 2); break;
         case 4:  pw_cvx_k(L, xt, w, y, yout, HW, 4); break;
@@ -255,48 +329,151 @@ static inline uint64_t k3_col(const uint8_t *r0, const uint8_t *r1, const uint8_
     return (uint64_t)r0[q] | (uint64_t)r1[q] << 8 | (uint64_t)r2[q] << 16;
 }
 
-// Un canal (dw3): salida Ho x Ho recuantizada
-static void k3_channel_cvx(const uint8_t *p, int PW, int Ho, int s, uint64_t wv, int32_t w8,
+// Un canal (dw3): salida Ho x Ho recuantizada. 4 pixeles de la fila por vuelta: las 4 ventanas
+// salen de la misma palabra deslizante (solo operaciones de la ALU), y los 4 dot8, mul y requant
+// son independientes. Los 4 bytes de salida se escriben con un solo sw (Ho multiplo de 4).
+static EDGE_KEEP_ORDER void k3_channel_cvx(const uint8_t *p, int PW, int Ho, int s, uint64_t wv, int32_t w8,
                            int32_t bias, uint64_t rq, uint8_t *y) {
     for (int r = 0; r < Ho; ++r) {
         const uint8_t *r0 = p + r * s * PW, *r1 = r0 + PW, *r2 = r1 + PW;
         uint8_t *yr = y + r * Ho;
         uint64_t v = k3_col(r0, r1, r2, 0) | k3_col(r0, r1, r2, 1) << 24 |
                      (uint64_t)r0[2] << 48 | (uint64_t)r1[2] << 56;
-        if (s == 1) {
-            for (int c = 0; c < Ho; ++c) {
-                int32_t c2 = r2[c + 2];
-                int64_t acc = bias + EDGE_DOT8(v, wv) + w8 * c2;
-                yr[c] = EDGE_REQUANT(acc, rq);
-                // la ultima vuelta lee r0/r1[Ho + 2] = primer byte de la fila siguiente (no se usa)
-                v = (v >> 24) | (uint64_t)c2 << 40 | (uint64_t)r0[c + 3] << 48 | (uint64_t)r1[c + 3] << 56;
+        for (int c = 0; c < Ho; c += 4) {
+            uint64_t vv[4];
+            int32_t c2[4];
+            if (s == 1) {                    // primero todas las cargas del grupo, luego la ALU
+                uint64_t a3[4], b3[4];
+#pragma GCC unroll 4
+                for (int j = 0; j < 4; ++j) {
+                    c2[j] = r2[c + j + 2];
+                    // la ultima vuelta lee r0/r1[Ho + 2] = primer byte de la fila siguiente (no se usa)
+                    a3[j] = r0[c + j + 3];
+                    b3[j] = r1[c + j + 3];
+                }
+#pragma GCC unroll 4
+                for (int j = 0; j < 4; ++j) {
+                    vv[j] = v;
+                    v = (v >> 24) | (uint64_t)c2[j] << 40 | a3[j] << 48 | b3[j] << 56;
+                }
+            } else {                         // stride 2: la columna 2 de un pixel es la 0 del siguiente
+                uint64_t a3[4], b3[4], c3[4], a4[4], b4[4];
+#pragma GCC unroll 4
+                for (int j = 0; j < 4; ++j) {
+                    const int q = 2 * (c + j);
+                    c2[j] = r2[q + 2];
+                    a3[j] = r0[q + 3]; b3[j] = r1[q + 3]; c3[j] = r2[q + 3];
+                    a4[j] = r0[q + 4]; b4[j] = r1[q + 4];
+                }
+#pragma GCC unroll 4
+                for (int j = 0; j < 4; ++j) {
+                    vv[j] = v;
+                    v = (v >> 48) | (uint64_t)c2[j] << 16 | a3[j] << 24 | b3[j] << 32 | c3[j] << 40 |
+                        a4[j] << 48 | b4[j] << 56;
+                }
             }
-        } else {                             // stride 2: la columna 2 de un pixel es la 0 del siguiente
-            for (int c = 0; c < Ho; ++c) {
-                const int q = 2 * c;
-                int32_t c2 = r2[q + 2];
-                int64_t acc = bias + EDGE_DOT8(v, wv) + w8 * c2;
-                yr[c] = EDGE_REQUANT(acc, rq);
-                v = (v >> 48) | (uint64_t)c2 << 16 | k3_col(r0, r1, r2, q + 3) << 24 |
-                    (uint64_t)r0[q + 4] << 48 | (uint64_t)r1[q + 4] << 56;
+            int64_t acc[4], m9[4];
+            uint64_t q8[4];
+#pragma GCC unroll 4
+            for (int j = 0; j < 4; ++j) acc[j] = EDGE_DOT8_V(vv[j], wv);   // 4 dot8 seguidos
+#pragma GCC unroll 4
+            for (int j = 0; j < 4; ++j) m9[j] = bias + w8 * c2[j];           // mientras tanto
+#pragma GCC unroll 4
+            for (int j = 0; j < 4; ++j) acc[j] += m9[j];
+#pragma GCC unroll 4
+            for (int j = 0; j < 4; ++j) q8[j] = EDGE_REQUANT_W(acc[j], rq); // 4 requant seguidos
+            *(uint32_t *)(yr + c) = (uint32_t)(q8[0] | q8[1] << 8 | q8[2] << 16 | q8[3] << 24);
+        }
+    }
+}
+
+static void k3_channel_cvx_a(const uint8_t *p, int PW, int Ho, int s, uint64_t wv, int32_t w8,
+                           int32_t bias, uint64_t rq, uint8_t *y) {
+    for (int r = 0; r < Ho; ++r) {
+        const uint8_t *r0 = p + r * s * PW, *r1 = r0 + PW, *r2 = r1 + PW;
+        uint8_t *yr = y + r * Ho;
+        uint64_t v = k3_col(r0, r1, r2, 0) | k3_col(r0, r1, r2, 1) << 24 |
+                     (uint64_t)r0[2] << 48 | (uint64_t)r1[2] << 56;
+        for (int c = 0; c < Ho; c += 4) {
+            uint64_t vv[4];
+            int32_t c2[4];
+            if (s == 1) {
+#pragma GCC unroll 4
+                for (int j = 0; j < 4; ++j) {
+                    const int q = c + j;
+                    vv[j] = v;
+                    c2[j] = r2[q + 2];
+                    // la ultima vuelta lee r0/r1[Ho + 2] = primer byte de la fila siguiente (no se usa)
+                    v = (v >> 24) | (uint64_t)c2[j] << 40 | (uint64_t)r0[q + 3] << 48 | (uint64_t)r1[q + 3] << 56;
+                }
+            } else {                         // stride 2: la columna 2 de un pixel es la 0 del siguiente
+#pragma GCC unroll 4
+                for (int j = 0; j < 4; ++j) {
+                    const int q = 2 * (c + j);
+                    vv[j] = v;
+                    c2[j] = r2[q + 2];
+                    v = (v >> 48) | (uint64_t)c2[j] << 16 | k3_col(r0, r1, r2, q + 3) << 24 |
+                        (uint64_t)r0[q + 4] << 48 | (uint64_t)r1[q + 4] << 56;
+                }
             }
+            int64_t acc[4];
+#pragma GCC unroll 4
+            for (int j = 0; j < 4; ++j) acc[j] = EDGE_DOT8(vv[j], wv);
+            uint32_t pk = 0;
+#pragma GCC unroll 4
+            for (int j = 0; j < 4; ++j)
+                pk |= (uint32_t)EDGE_REQUANT(acc[j] + bias + w8 * c2[j], rq) << (8 * j);
+            *(uint32_t *)(yr + c) = pk;
         }
     }
 }
 
 static void layer_dw3_cvxif(const eyenet_layer_t *L, const uint8_t *x, uint8_t *y) {
+    if (L->hout % 4) { layer_dw3(L, x, y); return; }   // (EyeNet: Ho = 24 o 12)
     pad_copy(x, L->cin, L->hin);
     const int PW = L->hin + 2, Ho = L->hout;
     for (int ch = 0; ch < L->cin; ++ch) {
         const int8_t *k = L->w + ch * 9;
-        k3_channel_cvx(en_pad + ch * PW * PW, PW, Ho, L->stride, k3_pack_w(k), k[8], L->b[ch],
-                       EDGE_RQ_OPS(L->m[ch], L->sh[ch]), y + ch * Ho * Ho);
+        (eyenet_use_cvxif & 4 ? k3_channel_cvx : k3_channel_cvx_a)(en_pad + ch * PW * PW, PW, Ho,
+            L->stride, k3_pack_w(k), k[8], L->b[ch], EDGE_RQ_OPS(L->m[ch], L->sh[ch]), y + ch * Ho * Ho);
     }
 }
 
 // Primera capa (1 canal de entrada, O de salida): la ventana se empaqueta una vez por pixel
 // y se reutiliza para los O canales de salida (O dot8 + O mul por pixel)
-static void layer_conv3_cvxif(const eyenet_layer_t *L, const uint8_t *x, uint8_t *y) {
+static __attribute__((noinline)) void conv3_rows_a(const eyenet_layer_t *L, uint8_t *y, int PW, int Ho, int s, int O, int HoHo,
+                         const uint64_t *wv, const int32_t *w8) {
+    for (int r = 0; r < Ho; ++r) {
+        const uint8_t *r0 = en_pad + r * s * PW, *r1 = r0 + PW, *r2 = r1 + PW;
+        for (int c = 0; c < Ho; c += 4) {    // 4 ventanas en registros, reutilizadas en los O canales
+            uint64_t v[4];
+            int32_t c2[4];
+#pragma GCC unroll 4
+            for (int j = 0; j < 4; ++j) {
+                const int q = s * (c + j);
+                v[j] = k3_col(r0, r1, r2, q) | k3_col(r0, r1, r2, q + 1) << 24 |
+                       (uint64_t)r0[q + 2] << 48 | (uint64_t)r1[q + 2] << 56;
+                c2[j] = r2[q + 2];
+            }
+            uint8_t *yp = y + r * Ho + c;
+            for (int o = 0; o < O; ++o, yp += HoHo) {
+                const uint64_t wo = wv[o], rq = en_rq[o];
+                const int32_t b = L->b[o], k8 = w8[o];
+                int64_t acc[4];
+#pragma GCC unroll 4
+                for (int j = 0; j < 4; ++j) acc[j] = EDGE_DOT8(v[j], wo);
+                uint32_t pk = 0;
+#pragma GCC unroll 4
+                for (int j = 0; j < 4; ++j)
+                    pk |= (uint32_t)EDGE_REQUANT(acc[j] + b + k8 * c2[j], rq) << (8 * j);
+                *(uint32_t *)yp = pk;
+            }
+        }
+    }
+}
+
+static EDGE_KEEP_ORDER void layer_conv3_cvxif(const eyenet_layer_t *L, const uint8_t *x, uint8_t *y) {
+    if (L->hout % 4) { layer_conv3(L, x, y); return; }   // (EyeNet: Ho = 48)
     pad_copy(x, 1, L->hin);
     const int PW = L->hin + 2, Ho = L->hout, s = L->stride, O = L->cout, HoHo = Ho * Ho;
     uint64_t *wv = en_wbuf;
@@ -306,17 +483,36 @@ static void layer_conv3_cvxif(const eyenet_layer_t *L, const uint8_t *x, uint8_t
         w8[o] = L->w[o * 9 + 8];
         en_rq[o] = EDGE_RQ_OPS(L->m[o], L->sh[o]);
     }
+    if (!(eyenet_use_cvxif & 4)) { conv3_rows_a(L, y, PW, Ho, s, O, HoHo, wv, w8); return; }
     for (int r = 0; r < Ho; ++r) {
         const uint8_t *r0 = en_pad + r * s * PW, *r1 = r0 + PW, *r2 = r1 + PW;
-        for (int c = 0; c < Ho; ++c) {
-            const int q = s * c;
-            uint64_t v = k3_col(r0, r1, r2, q) | k3_col(r0, r1, r2, q + 1) << 24 |
-                         (uint64_t)r0[q + 2] << 48 | (uint64_t)r1[q + 2] << 56;
-            int32_t c2 = r2[q + 2];
+        for (int c = 0; c < Ho; c += 4) {    // 4 ventanas en registros, reutilizadas en los O canales
+            uint64_t v[4];
+            int32_t c2[4];
+#pragma GCC unroll 4
+            for (int j = 0; j < 4; ++j) {
+                const int q = s * (c + j);
+                v[j] = k3_col(r0, r1, r2, q) | k3_col(r0, r1, r2, q + 1) << 24 |
+                       (uint64_t)r0[q + 2] << 48 | (uint64_t)r1[q + 2] << 56;
+                c2[j] = r2[q + 2];
+            }
             uint8_t *yp = y + r * Ho + c;
+            uint64_t wo = wv[0], rq = en_rq[0];                  // parametros del canal, adelantados
+            int32_t b = L->b[0], k8 = w8[0];
             for (int o = 0; o < O; ++o, yp += HoHo) {
-                int64_t acc = L->b[o] + EDGE_DOT8(v, wv[o]) + w8[o] * c2;
-                *yp = EDGE_REQUANT(acc, en_rq[o]);
+                int64_t acc[4], m9[4];
+                uint64_t q8[4];
+#pragma GCC unroll 4
+                for (int j = 0; j < 4; ++j) acc[j] = EDGE_DOT8_V(v[j], wo);
+#pragma GCC unroll 4
+                for (int j = 0; j < 4; ++j) m9[j] = b + k8 * c2[j];
+                const uint64_t rqo = rq;
+                if (o + 1 < O) wo = wv[o + 1], rq = en_rq[o + 1], b = L->b[o + 1], k8 = w8[o + 1];
+#pragma GCC unroll 4
+                for (int j = 0; j < 4; ++j) acc[j] += m9[j];
+#pragma GCC unroll 4
+                for (int j = 0; j < 4; ++j) q8[j] = EDGE_REQUANT_W(acc[j], rqo);
+                *(uint32_t *)yp = (uint32_t)(q8[0] | q8[1] << 8 | q8[2] << 16 | q8[3] << 24);
             }
         }
     }

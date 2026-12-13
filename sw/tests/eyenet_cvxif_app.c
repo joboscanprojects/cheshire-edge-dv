@@ -3,6 +3,9 @@
 //   v2: C optimizado (linea base P1)
 //   v3: capas 1x1 con dot8 + requant                      (eyenet_use_cvxif = 1)
 //   v4: v3 + capas 3x3 (conv3, dw3) con dot8 + mul + requant (eyenet_use_cvxif = 3)
+//   v5: como v4 con los kernels B, segmentados a mano para el CVA6 (eyenet_use_cvxif = 7)
+// Kernels con varias salidas independientes por vuelta (8 pixeles en 1x1, 4 en 3x3) para que el
+// CVA6 emita una instruccion CV-X-IF por ciclo, y salidas empaquetadas en un sd / sw.
 // Para cada una: vectores golden bit a bit, tiempo de inferencia y ciclos por capa.
 //
 // Ficheros: sw/tests/eyenet_cvxif_app.c (este) y sw/tests/eyes/{eyenet.c, eyenet.h, edge_cvxif.h,
@@ -22,10 +25,11 @@
 #include "eyes/eyenet.c"
 #include "eyes/eyenet_test.c"
 
-#define NV 3
-static const int mode[NV] = {0, 1, 3};
+#define NV 4
+static const int mode[NV] = {0, 1, 3, 7};
 static const char *vname[NV] = {"v2: C optimizado (P1)", "v3: 1x1 con edge_cvxif",
-                                "v4: 1x1 + 3x3 con edge_cvxif"};
+                                "v4: 1x1 + 3x3 con edge_cvxif (kernels A)",
+                                "v5: 1x1 + 3x3 con edge_cvxif (kernels B, segmentados)"};
 static const char *tname[3] = {"conv3x3", "dw3x3  ", "pw1x1  "};
 static uint64_t clk(void) { return get_mcycle(); }
 
@@ -62,7 +66,7 @@ int main(void) {
         eyenet_clock = 0;
     }
 
-    printf("\r\ncapa tipo     entrada     salida      kciclos v2/v3/v4        ciclos/MAC v2/v3/v4\r\n");
+    printf("\r\ncapa tipo     entrada     salida      kciclos v2/v3/v4/v5            ciclos/MAC v2/v3/v4/v5\r\n");
     uint64_t sum[NV][3] = {{0}};
     for (int i = 0; i < EYENET_NLAYERS; ++i) {
         const eyenet_layer_t *L = &EYENET_LAYERS[i];
@@ -78,11 +82,13 @@ int main(void) {
         }
         printf("\r\n");
     }
-    printf("\r\ntotales por tipo (kciclos)   v2      v3      v4\r\n");
+    printf("\r\ntotales por tipo (kciclos)   v2      v3      v4      v5\r\n");
     for (int ty = 0; ty < 3; ++ty)
-        printf("  %s                 %6d  %6d  %6d\r\n", tname[ty], (int)(sum[0][ty] / 1000),
-               (int)(sum[1][ty] / 1000), (int)(sum[2][ty] / 1000));
-    printf("\r\nv2 -> v4: %d ms -> %d ms (x", (int)(cyc[0] * 1000 / core_freq),
+        printf("  %s                 %6d  %6d  %6d  %6d\r\n", tname[ty], (int)(sum[0][ty] / 1000),
+               (int)(sum[1][ty] / 1000), (int)(sum[2][ty] / 1000), (int)(sum[3][ty] / 1000));
+    printf("\r\nv4 (A) -> v5 (B): %d ms -> %d ms\r\n", (int)(cyc[2] * 1000 / core_freq),
+           (int)(cyc[3] * 1000 / core_freq));
+    printf("v2 -> v5: %d ms -> %d ms (x", (int)(cyc[0] * 1000 / core_freq),
            (int)(cyc[NV - 1] * 1000 / core_freq));
     pr_x(cyc[0], cyc[NV - 1]);
     printf(")\r\n");
