@@ -1,5 +1,7 @@
 // Detector EyeNet INT8 en C entero. Ver eyenet.h.
 // Con -DEYENET_CVXIF las capas 1x1 usan el coprocesador edge_cvxif (dot8 / requant).
+// Con -DEYENET_NPU las capas 1x1 van al acelerador desacoplado edge_npu (P2) y el resto sigue
+// en la CPU o en edge_cvxif: P2 + P3 en el mismo detector.
 //
 // Capas (CHW, uint8, padding con ceros):
 //   conv3 : 3x3, 1 canal de entrada (primera capa), stride 1/2
@@ -522,6 +524,94 @@ static EDGE_KEEP_ORDER void layer_conv3_cvxif(const eyenet_layer_t *L, const uin
 }
 #endif
 
+
+#ifdef EYENET_NPU
+// ------------------------------------------------------------- 1x1 con edge_npu (P2)
+// La entrada CHW ya es X [C][P] (P = hin*hin), y la salida que escribe el acelerador es Y [O][P]
+// en CHW: no hay que reordenar nada. Los pesos se trasponen a [C][O8] y {b, M, sh} se empaquetan
+// una sola vez (eyenet_npu_init). La ultima capa (m == NULL) sale en int32.
+#include "edge_npu.h"
+
+int eyenet_use_npu = 1;                      // 1: capas 1x1 en edge_npu si esta presente
+int eyenet_npu_errors = 0;                   // trabajos con error AXI (se repiten en la CPU)
+static int en_npu_state = 0;                 // 0: sin iniciar, 1: listo, -1: no hay acelerador
+static int en_npu_n = 0;                     // capas 1x1 que van a la NPU
+static int8_t   en_npu_w[16384] __attribute__((aligned(64)));   // pesos [C][O8] de todas las 1x1
+static uint64_t en_npu_pr[512]  __attribute__((aligned(64)));   // {sh, M, b} [O8] de todas
+static uint64_t en_npu_y32[1024];            // salida int32 si 'out' no esta alineado a 8
+static const int8_t   *en_npu_lw[EYENET_NLAYERS];               // NULL: la capa no va a la NPU
+static const uint64_t *en_npu_lp[EYENET_NLAYERS];
+
+static int npu_layer_fits(const eyenet_layer_t *L) {
+    const unsigned C = L->cin, O = L->cout, P = L->hin * L->hin, O8 = npu_o8(O);
+    if (L->type != EYENET_PW || L->hin != L->hout || P % 8 || C > 255 || O > 255) return 0;
+    if (C * P / 8 > 4096 || C * O8 / 8 > 512 || O8 > 64) return 0;
+    if (L->m) {
+        if (O * P / 8 > 4096) return 0;
+        for (unsigned o = 0; o < O; ++o)
+            if (L->m[o] < 0 || L->m[o] > 0xFFFF || L->sh[o] > 63) return 0;
+    } else if (O * P / 2 > 4096 || O * P > 2 * sizeof en_npu_y32 / sizeof(uint64_t)) return 0;
+    return 1;
+}
+
+// Prepara todas las capas 1x1 (una vez). Devuelve el numero de capas que iran a la NPU.
+int eyenet_npu_init(void) {
+    if (en_npu_state) return en_npu_state > 0 ? en_npu_n : 0;
+    if (!npu_present()) { en_npu_state = -1; return 0; }
+    unsigned wo = 0, po = 0;
+    int n = 0;
+    for (int i = 0; i < EYENET_NLAYERS; ++i) {
+        const eyenet_layer_t *L = &EYENET_LAYERS[i];
+        en_npu_lw[i] = 0;
+        if (!npu_layer_fits(L)) continue;
+        const unsigned O8 = npu_o8(L->cout), wbytes = L->cin * O8;
+        if (wo + wbytes > sizeof en_npu_w || po + O8 > sizeof en_npu_pr / 8) continue;
+        static int32_t sh32[64], m32[64];
+        for (unsigned o = 0; o < L->cout; ++o) {
+            m32[o] = L->m ? L->m[o] : 0;
+            sh32[o] = L->m ? L->sh[o] : 0;
+        }
+        npu_pack_layer(L->w, L->b, m32, sh32, L->cin, L->cout, en_npu_w + wo, en_npu_pr + po);
+        en_npu_lw[i] = en_npu_w + wo;
+        en_npu_lp[i] = en_npu_pr + po;
+        wo += (wbytes + 63) & ~63u;              // cada capa alineada a 64 B
+        po += O8;
+        ++n;
+    }
+    en_npu_state = 1;
+    en_npu_n = n;
+    return n;
+}
+
+static void layer_pw_cpu(const eyenet_layer_t *L, const uint8_t *x, uint8_t *y, int32_t *yout);
+
+static void layer_pw_npu(int i, const eyenet_layer_t *L, const uint8_t *x, uint8_t *y, int32_t *yout) {
+    const unsigned P = L->hin * L->hin;
+    int32_t r;
+    if (L->m) {
+        r = npu_run(x, en_npu_lw[i], en_npu_lp[i], y, L->cin, L->cout, P, 0);
+    } else if (((uintptr_t)yout & 7) == 0) {
+        r = npu_run(x, en_npu_lw[i], en_npu_lp[i], yout, L->cin, L->cout, P, 1);
+    } else {                                     // salida int32 a un buffer alineado y copia
+        r = npu_run(x, en_npu_lw[i], en_npu_lp[i], en_npu_y32, L->cin, L->cout, P, 1);
+        const int32_t *s = (const int32_t *)en_npu_y32;
+        for (unsigned j = 0; j < L->cout * P; ++j) yout[j] = s[j];
+    }
+    if (r < 0) {                                 // error AXI: se repite en la CPU
+        ++eyenet_npu_errors;
+        layer_pw_cpu(L, x, y, yout);
+    }
+}
+#endif
+
+// 1x1 en la CPU (con edge_cvxif si esta activo): tambien es la ruta de respaldo de la NPU
+static __attribute__((unused)) void layer_pw_cpu(const eyenet_layer_t *L, const uint8_t *x, uint8_t *y, int32_t *yout) {
+#ifdef EYENET_CVXIF
+    if ((eyenet_use_cvxif & 1) && L->cin % 8 == 0 && L->cin <= 64) { layer_pw_cvxif(L, x, y, yout); return; }
+#endif
+    layer_pw(L, x, y, yout);
+}
+
 void eyenet_run(const uint8_t *in, int32_t *out, eyenet_trace_t *t) {
     const uint8_t *x = in;
     uint8_t *bufs[2] = {en_a, en_b};
@@ -530,6 +620,10 @@ void eyenet_run(const uint8_t *in, int32_t *out, eyenet_trace_t *t) {
         uint8_t *y = bufs[i & 1];
         uint64_t t0 = (t && eyenet_clock) ? eyenet_clock() : 0;
         if (eyenet_use_ref) layer_ref(L, x, y, out);
+#ifdef EYENET_NPU
+        else if (eyenet_use_npu && L->type == EYENET_PW && eyenet_npu_init() && en_npu_lw[i])
+            layer_pw_npu(i, L, x, y, out);
+#endif
 #ifdef EYENET_CVXIF
         else if ((eyenet_use_cvxif & 2) && L->type == EYENET_CONV3 && L->cin == 1 && L->cout <= 64)
             layer_conv3_cvxif(L, x, y);

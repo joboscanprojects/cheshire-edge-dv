@@ -31,6 +31,7 @@
 #define NPU_ST_DONE 2u
 #define NPU_ST_ERR  4u
 
+#if defined(__riscv)
 static inline volatile uint32_t *npu_reg(unsigned off) {
     return (volatile uint32_t *)(EDGE_NPU_BASE + off);
 }
@@ -38,6 +39,7 @@ static inline uint32_t npu_rd(unsigned off) { return *npu_reg(off); }
 static inline void npu_wr(unsigned off, uint32_t v) { *npu_reg(off) = v; }
 
 static inline int npu_present(void) { return npu_rd(NPU_VER) == EDGE_NPU_VERSION; }
+#endif
 
 static inline unsigned npu_o8(unsigned O) { return (O + 7u) & ~7u; }
 
@@ -55,6 +57,7 @@ static inline void npu_pack_layer(const int8_t *w, const int32_t *b, const int32
                       : 0;
 }
 
+#if defined(__riscv)
 // Lanza sin esperar (la CPU puede hacer otra cosa mientras tanto).
 static inline void npu_start(const void *x, const void *wt, const void *pr, void *y,
                              unsigned C, unsigned O, unsigned P, int int32_out) {
@@ -83,3 +86,30 @@ static inline int32_t npu_run(const void *x, const void *wt, const void *pr, voi
     npu_start(x, wt, pr, y, C, O, P, int32_out);
     return npu_wait();
 }
+#else
+// ---- Modelo software para el PC (pruebas del driver y del empaquetado sin placa): lee la
+// memoria exactamente con el formato del hardware (X [C][P], W [C][O8], PR [O8]).
+static inline int npu_present(void) { return 1; }
+static inline int32_t npu_run(const void *x, const void *wt, const void *pr, void *y,
+                              unsigned C, unsigned O, unsigned P, int int32_out) {
+    const uint8_t *xb = (const uint8_t *)x;
+    const int8_t *wb = (const int8_t *)wt;
+    const uint64_t *pw = (const uint64_t *)pr;
+    unsigned O8 = npu_o8(O);
+    for (unsigned o = 0; o < O; ++o) {
+        int32_t b = (int32_t)(uint32_t)pw[o];
+        int64_t m = (int64_t)((pw[o] >> 32) & 0xFFFF);
+        unsigned sh = (unsigned)((pw[o] >> 48) & 0x3F);
+        for (unsigned p = 0; p < P; ++p) {
+            int32_t s = b;
+            for (unsigned c = 0; c < C; ++c) s += (int32_t)wb[c * O8 + o] * (int32_t)xb[c * P + p];
+            if (int32_out) ((int32_t *)y)[o * P + p] = s;
+            else {
+                int64_t v = ((int64_t)s * m + (sh ? (1ll << (sh - 1)) : 0)) >> sh;
+                ((uint8_t *)y)[o * P + p] = v < 0 ? 0 : v > 255 ? 255 : (uint8_t)v;
+            }
+        }
+    }
+    return (int32_t)(C * (P / 8) * (O8 / 8));
+}
+#endif

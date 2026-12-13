@@ -45,5 +45,8 @@ int eyenet_pick_pair(const eyenet_det_t *dets, int n, eyenet_det_t e[2]);
 
 extern int eyenet_use_ref;
 #ifdef EYENET_CVXIF
+extern int eyenet_use_npu;   // acelerador edge_npu (P2): capas 1x1 (con -DEYENET_NPU)
+extern int eyenet_npu_errors;
+int eyenet_npu_init(void);   // empaqueta pesos (una vez); devuelve 0 si no hay acelerador
 extern int eyenet_use_cvxif; // coprocesador edge_cvxif (P3): bit 0 capas 1x1, bit 1 capas 3x3, bit 2/3 kernels B en 1x1/3x3
 #endif   // 1 = kernels de referencia (directos, lentos), para comparar
