@@ -3,7 +3,7 @@
 // Misma interfaz (parametros y puertos) que cvxif_example_coprocessor del CVA6, asi que se
 // sustituye en cheshire_soc.sv cambiando solo el nombre del modulo.
 //
-//   issue/register -> instr_decoder (tabla edge_cvxif_pkg) -> edge_alu (1 ciclo) -> result
+//   issue/register -> instr_decoder (tabla edge_cvxif_pkg) -> edge_alu (3 etapas) -> result
 //
 // Sin estado (requisito de CV-X-IF 1.0 en el CVA6): cada instruccion lee rs1/rs2 y escribe rd.
 // No usa la interfaz de memoria ni la de commit (las instrucciones no tienen efectos laterales).
@@ -28,6 +28,8 @@ module edge_cvxif_coprocessor
     parameter  type         x_result_t          = logic,
     parameter  type         cvxif_req_t         = logic,
     parameter  type         cvxif_resp_t        = logic,
+    // Sondas para la ILA de Vivado (Cheshire inserta la ILA sobre las redes MARK_DEBUG)
+    parameter  bit          DebugIla            = 1'b1,
     localparam type         registers_t         = logic [NrRgprPorts-1:0][XLEN-1:0]
 ) (
     input  logic        clk_i,
@@ -130,6 +132,44 @@ module edge_cvxif_coprocessor
     cvxif_resp_o.result.data   = result;
     cvxif_resp_o.result.rd     = rd;
     cvxif_resp_o.result.we     = we;
+  end
+
+  // ------------------------------------------------------------------ ILA
+  // Copias registradas de la interfaz: la ILA ve todo con 1 ciclo de retraso, pero sus
+  // sondas no cuelgan del camino critico CVA6 -> decodificador. Todo con dont_touch para
+  // que la sintesis no las elimine ni las renombre.
+  if (DebugIla) begin : gen_ila
+    (* mark_debug = "true", dont_touch = "yes" *) logic            dbg_issue_valid;
+    (* mark_debug = "true", dont_touch = "yes" *) logic            dbg_issue_ready;
+    (* mark_debug = "true", dont_touch = "yes" *) logic            dbg_accept;
+    (* mark_debug = "true", dont_touch = "yes" *) logic [    31:0] dbg_instr;
+    (* mark_debug = "true", dont_touch = "yes" *) logic [     1:0] dbg_rs_valid;
+    (* mark_debug = "true", dont_touch = "yes" *) logic [XLEN-1:0] dbg_rs1;
+    (* mark_debug = "true", dont_touch = "yes" *) logic [XLEN-1:0] dbg_rs2;
+    (* mark_debug = "true", dont_touch = "yes" *) logic            dbg_result_valid;
+    (* mark_debug = "true", dont_touch = "yes" *) logic [    31:0] dbg_result;
+    (* mark_debug = "true", dont_touch = "yes" *) logic [     4:0] dbg_rd;
+    (* mark_debug = "true", dont_touch = "yes" *) logic [     7:0] dbg_issue_id;
+    (* mark_debug = "true", dont_touch = "yes" *) logic [     7:0] dbg_result_id;
+    (* mark_debug = "true", dont_touch = "yes" *) logic            dbg_commit_valid;
+    (* mark_debug = "true", dont_touch = "yes" *) logic            dbg_commit_kill;
+
+    always_ff @(posedge clk_i) begin
+      dbg_issue_valid  <= cvxif_req_i.issue_valid;
+      dbg_issue_ready  <= issue_ready;
+      dbg_accept       <= issue_resp.accept;
+      dbg_instr        <= cvxif_req_i.issue_req.instr;
+      dbg_rs_valid     <= 2'(cvxif_req_i.register.rs_valid);
+      dbg_rs1          <= cvxif_req_i.register.rs[0];
+      dbg_rs2          <= cvxif_req_i.register.rs[1];
+      dbg_issue_id     <= 8'(cvxif_req_i.issue_req.id);
+      dbg_result_valid <= alu_valid;
+      dbg_result       <= result[31:0];
+      dbg_rd           <= rd;
+      dbg_result_id    <= 8'(id);
+      dbg_commit_valid <= cvxif_req_i.commit_valid;
+      dbg_commit_kill  <= cvxif_req_i.commit.commit_kill;
+    end
   end
 
 endmodule

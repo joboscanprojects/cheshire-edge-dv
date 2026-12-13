@@ -47,6 +47,9 @@ sources:
   - hw/cheshire_pkg.sv
   - hw/cvxif/compressed_instr_decoder.sv
   - hw/cvxif/copro_alu.sv
+  - hw/cvxif/edge_cvxif_pkg.sv
+  - hw/cvxif/edge_alu.sv
+  - hw/cvxif/edge_cvxif_coprocessor.sv
   - hw/cheshire_soc.sv
 
   - target: any(simulation, test)

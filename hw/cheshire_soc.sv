@@ -700,7 +700,7 @@ module cheshire_soc import cheshire_pkg::*; #(
 
     // Coprocesador CV-X-IF (paso 1: el de ejemplo del CVA6, como en ariane.sv)
     if (Cva6Cfg.CvxifEn) begin : gen_cvxif
-      cvxif_example_coprocessor #(
+      edge_cvxif_coprocessor #(
         .NrRgprPorts         ( Cva6BuildCfg.NrRgprPorts ),
         .XLEN                ( Cva6BuildCfg.XLEN        ),
         .readregflags_t      ( cvxif_readregflags_t  ),

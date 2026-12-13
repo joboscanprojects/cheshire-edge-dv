@@ -4,7 +4,7 @@ Sin UVM. Modelo de referencia en Python (`model/edge_ref.py`), con la misma arit
 
 | Banco | DUT | Qué comprueba |
 |---|---|---|
-| `alu/`   | `edge_alu` | `dot8` y `requant` con casos límite y 20 000 vectores aleatorios por test, un vector por ciclo; sin `fire` no hay resultado |
+| `alu/`   | `edge_alu` | `dot8` y `requant` con casos límite y 20 000 vectores aleatorios por test, seguidos o con huecos; el monitor compara en orden sin depender de la latencia (3 ciclos); sin `fire` no hay resultado |
 | `copro/` | `edge_cvxif_coprocessor` (decodificador del CVA6 + ALU) | Respuesta de emisión (`accept`/`writeback`/`register_read`), resultado con `rd`/`id`, rechazo de instrucciones ajenas (las del ejemplo, otros opcodes, 500 aleatorias), espera de operandos (`rs_valid`) y comprimidas rechazadas |
 
 ```bash
