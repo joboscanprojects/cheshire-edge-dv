@@ -18,5 +18,10 @@ typedef struct {
 // trace (opcional): rellena los checksums y salidas intermedias.
 // 0 (por defecto) = convolucion optimizada; 1 = referencia directa (lenta). Mismo resultado.
 extern int eyes_use_ref;
+extern uint64_t (*eyes_clock)(void);   // contador de ciclos opcional para medir cada conv
+extern uint64_t eyes_conv_cyc[4];
+#ifdef EYES_CVXIF
+extern int eyes_use_cvxif;   // 1 = convoluciones con el coprocesador edge_cvxif (P3)
+#endif
 
 int eyes_cls_run(const uint8_t *in, float *p_close, eyes_trace_t *trace);
