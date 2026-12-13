@@ -42,6 +42,12 @@
 #define EYENET_CVXIF                    // detector: 1x1 kernels B, 3x3 kernels A (eyenet_use_cvxif = 7)
 #endif
 #define EYES_BUF_ADDR   0x80D00000UL    // clasificador: 36 KB
+#ifndef P2_NPU
+#define P2_NPU 1                        // 1 = capas 1x1 del detector en el acelerador edge_npu (P2)
+#endif
+#if P2_NPU
+#define EYENET_NPU
+#endif
 #define EYENET_BUF_ADDR 0x80E00000UL    // detector: 112 KB
 #include "eyes/eyes_cls.c"
 #include "eyes/eyes_cls_test.c"
@@ -487,8 +493,8 @@ int main(void) {
     rtc_freq = CHS_REGS->rtc_freq.f.ref_freq;
     core_freq = clint_get_core_freq(rtc_freq, 2500);
     uart_init(&__uart_base_addr__, core_freq, __BOOT_BAUDRATE);
-    printf("\r\n== OV5642 -> ojos abiertos/cerrados en CVA6, v15 (P3 edge_cvxif: %s) ==  core %d MHz\r\n",
-           P3_CVXIF ? "SI" : "NO", (int)(core_freq / 1000000));
+    printf("\r\n== OV5642 -> ojos abiertos/cerrados en CVA6, v16 (P3 edge_cvxif: %s, P2 edge_npu: %s) ==  core %d MHz\r\n",
+           P3_CVXIF ? "SI" : "NO", P2_NPU ? "SI" : "NO", (int)(core_freq / 1000000));
 
     volatile uint16_t *fb = (volatile uint16_t *)FB_ADDR;
     uint8_t *jpg = (uint8_t *)JPG_ADDR;
@@ -499,6 +505,10 @@ int main(void) {
     // 1) las dos redes, bit a bit contra sus vectores golden
     int bad = eyes_cls_selftest() + eyenet_selftest();
     printf("%s\r\n", bad ? "REDES: FALLO en los vectores golden" : "REDES: OK (bit a bit)");
+#if P2_NPU
+    printf("edge_npu: %d capas 1x1 del detector en el acelerador%s\r\n", eyenet_npu_init(),
+           eyenet_npu_init() ? "" : " (NO PRESENTE: todo en CPU/edge_cvxif)");
+#endif
 
     // 2) camara
     if (spi_init() || i2c_init()) { printf("Fallo al iniciar SPI/I2C\r\n"); return 1; }
