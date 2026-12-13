@@ -14,6 +14,7 @@
 
 // v15 (P3): igual que v14 (pantalla con escrituras de 64 bits y remuestreo desenrollado), con el detector y el clasificador en el coprocesador CV-X-IF edge_cvxif
 // (dot8 / requant). Con -DP3_CVXIF=0 se compila la version de P1 para comparar.
+#define FB_IDMA_LLEN 0
 #include "regs/cheshire.h"
 #include "regs/axi_vga.h"
 #include "dif/clint.h"
@@ -21,6 +22,7 @@
 #include "params.h"
 #include "util.h"
 #include "printf.h"
+#include "dif/dma.h"
 #include "sw/device/lib/dif/dif_spi_host.h"
 #include "sw/device/lib/dif/dif_i2c.h"
 #include "i2c_regs.h"
@@ -426,6 +428,94 @@ static void fb_gray2x(volatile uint16_t *fb, const uint8_t *g) {
 }
 
 // Filas completas [y0, y1] de un color, con sd (4 pixeles por escritura)
+// ---- framebuffer con iDMA (P2 paso 7)
+#ifndef FB_IDMA
+#define FB_IDMA 1
+#endif
+#define FB_ROW_B   (SCR_W * 2)                  // 1280 B por fila de pantalla
+#define FB_RB_ROWS 8                            // filas de camara por bloque
+#define FB_RB_UNC  0x14008000UL                 // 2 bloques de 10 KB en la SPM, alias sin cache
+static int fb_dma_ok = 0;
+
+static int fb_dma_checked = 0;                   // el primer marco por iDMA se comprueba entero
+
+// Espera al trabajo 'id' (terminan en orden; IDs de 32 bits). 0 = listo, -1 = tiempo agotado.
+static int fb_dma_wait(uint64_t id) {
+    for (uint32_t n = 0; n < 2000000; ++n)
+        if ((int32_t)((uint32_t)*sys_dma_done_ptr() - (uint32_t)id) >= 0) return 0;
+    printf("iDMA: tiempo agotado esperando id %d (done %d): se vuelve a la CPU\r\n", (int)id,
+           (int)*sys_dma_done_ptr());
+    fb_dma_ok = 0;
+    return -1;
+}
+
+// variante D de fb_stress: nada de SPM (el iDMA leyendo de la SPM cuelga el sistema con la VGA activa)
+#ifndef FB_VGA_RESYNC
+#define FB_VGA_RESYNC 0                         // 1: reiniciar la VGA despues de cada marco por iDMA
+#endif
+#ifndef FB_IDMA_LLEN
+#define FB_IDMA_LLEN 2                          // rafagas de 2^2 = 4 beats (32 B): la VGA no se queda sin datos
+#endif
+#define FB_IDMA_CONF ((1u << IDMA_REG64_2D_CONF_SRC_REDUCE_LEN_BIT) |                \
+                      (1u << IDMA_REG64_2D_CONF_DST_REDUCE_LEN_BIT) |                \
+                      ((uint64_t)FB_IDMA_LLEN << IDMA_REG64_2D_CONF_SRC_MAX_LLEN_OFFSET) | \
+                      ((uint64_t)FB_IDMA_LLEN << IDMA_REG64_2D_CONF_DST_MAX_LLEN_OFFSET))
+static uint64_t fb_dma_dup_rows(volatile uint16_t *fb, int nrows) {
+    return sys_dma_2d_memcpy((uintptr_t)fb + FB_ROW_B, (uintptr_t)fb, FB_ROW_B, 2 * FB_ROW_B,
+                             2 * FB_ROW_B, nrows, FB_IDMA_CONF);
+}
+
+static int fb_dma_init(volatile uint16_t *fb) {
+    if (!FB_IDMA || !CHS_REGS->hw_features.f.dma) return 0;
+    fb_dma_ok = 1;
+    uint64_t *f64 = (uint64_t *)(uintptr_t)fb;
+    for (int i = 0; i < 2 * SCR_W / 4; ++i) f64[i] = 0x5A5A000000000000ull | i;   // filas 0 y 1
+    fence();
+    if (fb_dma_wait(fb_dma_dup_rows(fb, 1))) return 0;
+    fence();
+    for (int i = 0; i < SCR_W / 4; ++i)
+        if (f64[SCR_W / 4 + i] != (0x5A5A000000000000ull | i)) return 0;
+    return 1;
+}
+
+static void fb_gray2x(volatile uint16_t *fb, const uint8_t *g);
+static void fb_gray2x_dma(volatile uint16_t *fb, const uint8_t *g) {
+    uint64_t *fb64 = (uint64_t *)(uintptr_t)fb;
+    for (int y = 0; y < CAM_H; ++y) {              // solo las filas pares: la mitad de escrituras
+        uint64_t *d = fb64 + (2 * y) * (SCR_W / 4);
+        const uint8_t *s = g + y * CAM_W;
+        for (int x = 0; x < CAM_W / 2; ++x)
+            d[x] = (uint64_t)gray2fb[s[2 * x]] | (uint64_t)gray2fb[s[2 * x + 1]] << 32;
+    }
+    fence();
+    if (fb_dma_wait(fb_dma_dup_rows(fb, CAM_H))) { fb_gray2x(fb, g); return; }
+    fence();                                       // el dibujo de encima va despues
+    static int vga_resynced = 0;                   // axi_vga no se realinea sola si pierde un dato
+    if (FB_VGA_RESYNC || !vga_resynced) { vga_init(); vga_resynced = 1; }
+    if (!fb_dma_checked) {                         // primer marco: comparar con fb_gray2x
+        fb_dma_checked = 1;
+        int bad = 0, first = -1;
+        for (int y = 0; y < SCR_H; ++y)
+            for (int x = 0; x < SCR_W / 4; ++x) {
+                const uint8_t *s = g + (y / 2) * CAM_W + 2 * x;
+                uint64_t w = (uint64_t)gray2fb[s[0]] | (uint64_t)gray2fb[s[1]] << 32;
+                if (fb64[y * (SCR_W / 4) + x] != w) { if (first < 0) first = y * (SCR_W / 4) + x; ++bad; }
+            }
+        printf("iDMA: primer marco %s", bad ? "DISTINTO" : "identico a fb_gray2x\r\n");
+        if (bad) {
+            printf(" (%d palabras, la primera en fila %d col %d): se vuelve a la CPU\r\n", bad,
+                   first / (SCR_W / 4), 4 * (first % (SCR_W / 4)));
+            fb_dma_ok = 0;
+            fb_gray2x(fb, g);
+        }
+    }
+}
+
+static void fb_gray2x_any(volatile uint16_t *fb, const uint8_t *g) {
+    if (fb_dma_ok) fb_gray2x_dma(fb, g);
+    else fb_gray2x(fb, g);
+}
+
 static void fill_rows(volatile uint16_t *fb, int y0, int y1, uint16_t c) {
     uint64_t *d = (uint64_t *)(uintptr_t)fb + y0 * (SCR_W / 4);
     const uint64_t w = 0x0001000100010001ull * c;
@@ -493,7 +583,7 @@ int main(void) {
     rtc_freq = CHS_REGS->rtc_freq.f.ref_freq;
     core_freq = clint_get_core_freq(rtc_freq, 2500);
     uart_init(&__uart_base_addr__, core_freq, __BOOT_BAUDRATE);
-    printf("\r\n== OV5642 -> ojos abiertos/cerrados en CVA6, v16 (P3 edge_cvxif: %s, P2 edge_npu: %s) ==  core %d MHz\r\n",
+    printf("\r\n== OV5642 -> ojos abiertos/cerrados en CVA6, v17 (P3 edge_cvxif: %s, P2 edge_npu: %s) ==  core %d MHz\r\n",
            P3_CVXIF ? "SI" : "NO", P2_NPU ? "SI" : "NO", (int)(core_freq / 1000000));
 
     volatile uint16_t *fb = (volatile uint16_t *)FB_ADDR;
@@ -501,7 +591,10 @@ int main(void) {
     fb_init_lut();
     fb_bars(fb);
     vga_init();
-
+    fb_dma_ok = fb_dma_init(fb);
+    printf("framebuffer: %s\r\n", fb_dma_ok ? "iDMA (CPU filas pares, iDMA 2D duplica, rafagas cortas)"
+                                             : "CPU (fb_gray2x)");
+    fb_bars(fb);
     // 1) las dos redes, bit a bit contra sus vectores golden
     int bad = eyes_cls_selftest() + eyenet_selftest();
     printf("%s\r\n", bad ? "REDES: FALLO en los vectores golden" : "REDES: OK (bit a bit)");
@@ -570,7 +663,7 @@ int main(void) {
         closed_run = cls == 1 ? closed_run + 1 : 0;
 
         // pantalla
-        fb_gray2x(fb, gray);
+        fb_gray2x_any(fb, gray);
         uint16_t st = cls < 0 ? C_GRAY : cls == 1 ? (closed_run >= CLOSED_ALERT ? C_RED : C_YEL) : C_GREEN;
         for (int k = 0; k < nd; ++k)       // todas las detecciones (gris), la pareja en color
             cross(fb, (int)(((dets[k].x * map.k + map.l) * 2) * 2), (int)(((dets[k].y * map.k + map.t) * 2) * 2), C_GRAY);
