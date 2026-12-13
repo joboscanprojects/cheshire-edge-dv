@@ -12,7 +12,7 @@
 //   eyes_params.h, eyes_golden.h, eyenet.*, eyenet_test.c, eyenet_params.h, eyenet_golden.h,
 //   img_resample.c, font5x7.h}
 
-// v15 (P3): igual que v14, con el detector y el clasificador en el coprocesador CV-X-IF edge_cvxif
+// v15 (P3): igual que v14 (pantalla con escrituras de 64 bits y remuestreo desenrollado), con el detector y el clasificador en el coprocesador CV-X-IF edge_cvxif
 // (dot8 / requant). Con -DP3_CVXIF=0 se compila la version de P1 para comparar.
 #include "regs/cheshire.h"
 #include "regs/axi_vga.h"
@@ -404,13 +404,26 @@ static void fb_init_lut(void) {
 }
 
 // imagen gris 320x240 ampliada x2 a toda la pantalla
+// Imagen gris 320x240 ampliada x2 en el framebuffer 640x480. Cada escritura al framebuffer
+// (DRAM, cache write-through) es una transaccion: con sd van 4 pixeles por escritura (antes sw, 2).
 static void fb_gray2x(volatile uint16_t *fb, const uint8_t *g) {
-    uint32_t *fb32 = (uint32_t *)(uintptr_t)fb;
+    uint64_t *fb64 = (uint64_t *)(uintptr_t)fb;
     for (int y = 0; y < CAM_H; ++y) {
-        uint32_t *d0 = fb32 + (2 * y) * (SCR_W / 2), *d1 = d0 + SCR_W / 2;
+        uint64_t *d0 = fb64 + (2 * y) * (SCR_W / 4), *d1 = d0 + SCR_W / 4;
         const uint8_t *s = g + y * CAM_W;
-        for (int x = 0; x < CAM_W; ++x) d0[x] = d1[x] = gray2fb[s[x]];
+        for (int x = 0; x < CAM_W / 2; ++x) {
+            const uint64_t w = (uint64_t)gray2fb[s[2 * x]] | (uint64_t)gray2fb[s[2 * x + 1]] << 32;
+            d0[x] = w;
+            d1[x] = w;
+        }
     }
+}
+
+// Filas completas [y0, y1] de un color, con sd (4 pixeles por escritura)
+static void fill_rows(volatile uint16_t *fb, int y0, int y1, uint16_t c) {
+    uint64_t *d = (uint64_t *)(uintptr_t)fb + y0 * (SCR_W / 4);
+    const uint64_t w = 0x0001000100010001ull * c;
+    for (int i = 0; i < (y1 - y0 + 1) * (SCR_W / 4); ++i) d[i] = w;
 }
 
 static inline void px(volatile uint16_t *fb, int x, int y, uint16_t c) {
@@ -462,6 +475,7 @@ static char *itoa10(int v, char *p) {
 // ---------------- Main ----------------
 
 #define PREVIEW_X (SCR_W - 4 * 64 - 8)   // franja 64x32 ampliada x4 arriba a la derecha
+_Static_assert(PREVIEW_X % 4 == 0, "la vista x4 se escribe con sd: PREVIEW_X multiplo de 4");
 #define PREVIEW_Y 8
 #define CLOSED_ALERT 3                    // frames seguidos con ojos cerrados para la alerta
 
@@ -554,14 +568,17 @@ int main(void) {
             for (int k = 0; k < 2; ++k) cross(fb, (int)(ex[k] * 2), (int)(ey[k] * 2), st);
             if (cls >= 0) {
                 rect(fb, box[0] * 2, box[1] * 2, box[2] * 2 - 1, box[3] * 2 - 1, st, 2);
-                for (int y = 0; y < 32; ++y)  // lo que ve el clasificador, x4
-                    for (int x = 0; x < 64; ++x)
-                        fill(fb, PREVIEW_X + 4 * x, PREVIEW_Y + 4 * y, PREVIEW_X + 4 * x + 3,
-                             PREVIEW_Y + 4 * y + 3, (uint16_t)gray2fb[strip[y * 64 + x]]);
+                uint64_t *pv = (uint64_t *)(uintptr_t)fb + PREVIEW_Y * (SCR_W / 4) + PREVIEW_X / 4;
+                for (int y = 0; y < 32; ++y)  // lo que ve el clasificador, x4: un sd por bloque y fila
+                    for (int x = 0; x < 64; ++x) {
+                        const uint64_t w = (uint64_t)gray2fb[strip[y * 64 + x]] * 0x0000000100000001ull;
+                        uint64_t *q = pv + (4 * y) * (SCR_W / 4) + x;
+                        q[0] = w; q[SCR_W / 4] = w; q[2 * (SCR_W / 4)] = w; q[3 * (SCR_W / 4)] = w;
+                    }
                 rect(fb, PREVIEW_X - 2, PREVIEW_Y - 2, PREVIEW_X + 257, PREVIEW_Y + 129, st, 2);
             }
         }
-        fill(fb, 0, SCR_H - 44, SCR_W - 1, SCR_H - 1, C_BLACK);
+        fill_rows(fb, SCR_H - 44, SCR_H - 1, C_BLACK);
         const char *msg = cls < 0 ? "SIN OJOS" : cls == 0 ? "ABIERTOS" : closed_run >= CLOSED_ALERT ? "CERRADOS - ALERTA" : "CERRADOS";
         text(fb, 10, SCR_H - 38, msg, st, 4);
         uint64_t t6 = get_mcycle();

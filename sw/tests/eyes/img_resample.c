@@ -80,6 +80,9 @@ static int rs_resize(const uint8_t *src, int stride, int x0, int y0, int w, int 
     }
     const uint8_t *hsrc;
     int hstride;
+    // Mismas sumas enteras que antes (resultado identico bit a bit), pero con el numero de
+    // coeficientes desenrollado (2..6, el caso tipico) y la pasada vertical recorriendo las filas
+    // de forma contigua: el CVA6 ejecuta en orden y las cargas tardan 3 ciclos en estar listas.
     if (need_h) {
         if ((ybox1 - ybox0) * dw > (int)sizeof(rs_tmp)) return -2;
         for (int y = ybox0; y < ybox1; ++y) {
@@ -89,7 +92,14 @@ static int rs_resize(const uint8_t *src, int stride, int x0, int y0, int w, int 
                 int32_t s = 1 << (RS_PREC - 1);
                 const int32_t *k = rs_ch.k[xx];
                 const uint8_t *p = row + rs_ch.xmin[xx];
-                for (int t = 0; t < rs_ch.n[xx]; ++t) s += p[t] * k[t];
+                switch (rs_ch.n[xx]) {
+                case 2: s += p[0] * k[0] + p[1] * k[1]; break;
+                case 3: s += p[0] * k[0] + p[1] * k[1] + p[2] * k[2]; break;
+                case 4: s += p[0] * k[0] + p[1] * k[1] + p[2] * k[2] + p[3] * k[3]; break;
+                case 5: s += p[0] * k[0] + p[1] * k[1] + p[2] * k[2] + p[3] * k[3] + p[4] * k[4]; break;
+                case 6: s += p[0] * k[0] + p[1] * k[1] + p[2] * k[2] + p[3] * k[3] + p[4] * k[4] + p[5] * k[5]; break;
+                default: for (int t = 0; t < rs_ch.n[xx]; ++t) s += p[t] * k[t];
+                }
                 o[xx] = rs_clip8(s);
             }
         }
@@ -102,11 +112,30 @@ static int rs_resize(const uint8_t *src, int stride, int x0, int y0, int w, int 
     if (need_v) {
         for (int yy = 0; yy < dh; ++yy) {
             const int32_t *k = rs_cv.k[yy];
-            int ymin = rs_cv.xmin[yy], n = rs_cv.n[yy];
-            for (int xx = 0; xx < dw; ++xx) {
-                int32_t s = 1 << (RS_PREC - 1);
-                for (int t = 0; t < n; ++t) s += hsrc[(ymin + t) * hstride + xx] * k[t];
-                dst[yy * dw + xx] = rs_clip8(s);
+            const int n = rs_cv.n[yy];
+            const uint8_t *r = hsrc + rs_cv.xmin[yy] * hstride;
+            uint8_t *d = dst + yy * dw;
+            const int32_t h0 = 1 << (RS_PREC - 1);
+            if (n == 4) {
+                const uint8_t *r1 = r + hstride, *r2 = r1 + hstride, *r3 = r2 + hstride;
+                const int32_t k0 = k[0], k1 = k[1], k2 = k[2], k3 = k[3];
+                for (int xx = 0; xx < dw; ++xx)
+                    d[xx] = rs_clip8(h0 + r[xx] * k0 + r1[xx] * k1 + r2[xx] * k2 + r3[xx] * k3);
+            } else if (n == 3) {
+                const uint8_t *r1 = r + hstride, *r2 = r1 + hstride;
+                const int32_t k0 = k[0], k1 = k[1], k2 = k[2];
+                for (int xx = 0; xx < dw; ++xx)
+                    d[xx] = rs_clip8(h0 + r[xx] * k0 + r1[xx] * k1 + r2[xx] * k2);
+            } else if (n == 2) {
+                const uint8_t *r1 = r + hstride;
+                const int32_t k0 = k[0], k1 = k[1];
+                for (int xx = 0; xx < dw; ++xx) d[xx] = rs_clip8(h0 + r[xx] * k0 + r1[xx] * k1);
+            } else {
+                for (int xx = 0; xx < dw; ++xx) {
+                    int32_t s = h0;
+                    for (int t = 0; t < n; ++t) s += r[t * hstride + xx] * k[t];
+                    d[xx] = rs_clip8(s);
+                }
             }
         }
     } else {
