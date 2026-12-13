@@ -3,7 +3,8 @@
 //   v2: C optimizado (linea base P1)
 //   v3: capas 1x1 con dot8 + requant                      (eyenet_use_cvxif = 1)
 //   v4: v3 + capas 3x3 (conv3, dw3) con dot8 + mul + requant (eyenet_use_cvxif = 3)
-//   v5: como v4 con los kernels B, segmentados a mano para el CVA6 (eyenet_use_cvxif = 7)
+//   v5: la mejor combinacion medida: 1x1 con kernels B (segmentados a mano) y 3x3 con A
+//       (eyenet_use_cvxif = 7; con 15 todo B)
 // Kernels con varias salidas independientes por vuelta (8 pixeles en 1x1, 4 en 3x3) para que el
 // CVA6 emita una instruccion CV-X-IF por ciclo, y salidas empaquetadas en un sd / sw.
 // Para cada una: vectores golden bit a bit, tiempo de inferencia y ciclos por capa.
@@ -29,7 +30,7 @@
 static const int mode[NV] = {0, 1, 3, 7};
 static const char *vname[NV] = {"v2: C optimizado (P1)", "v3: 1x1 con edge_cvxif",
                                 "v4: 1x1 + 3x3 con edge_cvxif (kernels A)",
-                                "v5: 1x1 + 3x3 con edge_cvxif (kernels B, segmentados)"};
+                                "v5: 1x1 B (segmentados) + 3x3 A"};
 static const char *tname[3] = {"conv3x3", "dw3x3  ", "pw1x1  "};
 static uint64_t clk(void) { return get_mcycle(); }
 
@@ -86,7 +87,7 @@ int main(void) {
     for (int ty = 0; ty < 3; ++ty)
         printf("  %s                 %6d  %6d  %6d  %6d\r\n", tname[ty], (int)(sum[0][ty] / 1000),
                (int)(sum[1][ty] / 1000), (int)(sum[2][ty] / 1000), (int)(sum[3][ty] / 1000));
-    printf("\r\nv4 (A) -> v5 (B): %d ms -> %d ms\r\n", (int)(cyc[2] * 1000 / core_freq),
+    printf("\r\nv4 (todo A) -> v5 (1x1 B + 3x3 A): %d ms -> %d ms\r\n", (int)(cyc[2] * 1000 / core_freq),
            (int)(cyc[3] * 1000 / core_freq));
     printf("v2 -> v5: %d ms -> %d ms (x", (int)(cyc[0] * 1000 / core_freq),
            (int)(cyc[NV - 1] * 1000 / core_freq));

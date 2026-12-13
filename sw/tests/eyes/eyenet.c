@@ -187,7 +187,10 @@ static void layer_pw(const eyenet_layer_t *L, const uint8_t *x, uint8_t *y, int3
 #define EDGE_KEEP_ORDER
 #endif
 
-int eyenet_use_cvxif = 7;   // bit 0: capas 1x1, bit 1: capas 3x3, bit 2: kernels B (segmentados a mano)
+// bit 0: capas 1x1 con edge_cvxif, bit 1: capas 3x3 con edge_cvxif,
+// bit 2: kernels B en 1x1, bit 3: kernels B en 3x3. Por defecto, lo mas rapido medido en placa:
+// 1x1 con B (segmentados a mano) y 3x3 con A (orden del compilador).
+int eyenet_use_cvxif = 7;
 static uint64_t en_wbuf[64 * 64 / 8];        // pesos copiados aqui si no estan alineados a 8
 static uint64_t en_rq[64];                   // operando rs2 de requant por canal de salida
 
@@ -434,7 +437,7 @@ static void layer_dw3_cvxif(const eyenet_layer_t *L, const uint8_t *x, uint8_t *
     const int PW = L->hin + 2, Ho = L->hout;
     for (int ch = 0; ch < L->cin; ++ch) {
         const int8_t *k = L->w + ch * 9;
-        (eyenet_use_cvxif & 4 ? k3_channel_cvx : k3_channel_cvx_a)(en_pad + ch * PW * PW, PW, Ho,
+        (eyenet_use_cvxif & 8 ? k3_channel_cvx : k3_channel_cvx_a)(en_pad + ch * PW * PW, PW, Ho,
             L->stride, k3_pack_w(k), k[8], L->b[ch], EDGE_RQ_OPS(L->m[ch], L->sh[ch]), y + ch * Ho * Ho);
     }
 }
@@ -483,7 +486,7 @@ static EDGE_KEEP_ORDER void layer_conv3_cvxif(const eyenet_layer_t *L, const uin
         w8[o] = L->w[o * 9 + 8];
         en_rq[o] = EDGE_RQ_OPS(L->m[o], L->sh[o]);
     }
-    if (!(eyenet_use_cvxif & 4)) { conv3_rows_a(L, y, PW, Ho, s, O, HoHo, wv, w8); return; }
+    if (!(eyenet_use_cvxif & 8)) { conv3_rows_a(L, y, PW, Ho, s, O, HoHo, wv, w8); return; }
     for (int r = 0; r < Ho; ++r) {
         const uint8_t *r0 = en_pad + r * s * PW, *r1 = r0 + PW, *r2 = r1 + PW;
         for (int c = 0; c < Ho; c += 4) {    // 4 ventanas en registros, reutilizadas en los O canales
