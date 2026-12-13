@@ -43,4 +43,7 @@ int eyenet_decode(const int32_t *out, eyenet_det_t *dets, int max_det);
 // Devuelve 1 si la encuentra y deja los dos ojos en e[0], e[1].
 int eyenet_pick_pair(const eyenet_det_t *dets, int n, eyenet_det_t e[2]);
 
-extern int eyenet_use_ref;   // 1 = kernels de referencia (directos, lentos), para comparar
+extern int eyenet_use_ref;
+#ifdef EYENET_CVXIF
+extern int eyenet_use_cvxif; // 1 = capas 1x1 con el coprocesador edge_cvxif (P3)
+#endif   // 1 = kernels de referencia (directos, lentos), para comparar
