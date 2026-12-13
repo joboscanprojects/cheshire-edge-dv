@@ -1,8 +1,9 @@
-// P3, paso 3: detector de ojos con las capas 1x1 en el coprocesador edge_cvxif (dot8 / requant).
-// Compara en la placa los kernels v2 (C optimizado, linea base P1) y v3 (edge_cvxif):
-//   - vectores golden bit a bit con cada version
-//   - tiempo de inferencia y ciclos/MAC
-//   - ciclos por capa de las dos versiones, lado a lado
+// P3: detector de ojos con el coprocesador edge_cvxif (dot8 / requant).
+// Compara en la placa tres versiones del detector:
+//   v2: C optimizado (linea base P1)
+//   v3: capas 1x1 con dot8 + requant                      (eyenet_use_cvxif = 1)
+//   v4: v3 + capas 3x3 (conv3, dw3) con dot8 + mul + requant (eyenet_use_cvxif = 3)
+// Para cada una: vectores golden bit a bit, tiempo de inferencia y ciclos por capa.
 //
 // Ficheros: sw/tests/eyenet_cvxif_app.c (este) y sw/tests/eyes/{eyenet.c, eyenet.h, edge_cvxif.h,
 //           eyenet_test.c, eyenet_params.h, eyenet_golden.h}
@@ -21,60 +22,70 @@
 #include "eyes/eyenet.c"
 #include "eyes/eyenet_test.c"
 
+#define NV 3
+static const int mode[NV] = {0, 1, 3};
+static const char *vname[NV] = {"v2: C optimizado (P1)", "v3: 1x1 con edge_cvxif",
+                                "v4: 1x1 + 3x3 con edge_cvxif"};
 static const char *tname[3] = {"conv3x3", "dw3x3  ", "pw1x1  "};
 static uint64_t clk(void) { return get_mcycle(); }
 
-static void pr_cpm(uint64_t cyc, uint64_t macs) {   // ciclos/MAC con 2 decimales
-    printf("%d.%02d", (int)(cyc / macs), (int)(cyc * 100 / macs % 100));
+static void pr_x(uint64_t a, uint64_t b) {             // a / b con 2 decimales
+    if (!b) b = 1;
+    printf("%d.%02d", (int)(a / b), (int)(a * 100 / b % 100));
 }
 
 int main(void) {
     uint64_t rtc_freq = CHS_REGS->rtc_freq.f.ref_freq;
     uint64_t core_freq = clint_get_core_freq(rtc_freq, 2500);
     uart_init(&__uart_base_addr__, core_freq, __BOOT_BAUDRATE);
-    printf("\r\n== Detector de ojos: v2 (C) frente a v3 (edge_cvxif) ==  core %d MHz\r\n",
-           (int)(core_freq / 1000000));
+    printf("\r\n== Detector de ojos con edge_cvxif ==  core %d MHz\r\n", (int)(core_freq / 1000000));
 
     const uint64_t MACS = 3456000;
     int fails = 0;
-    uint64_t cyc[2];
-    eyenet_trace_t tr[2];
-    for (int v = 0; v < 2; ++v) {
-        eyenet_use_cvxif = v;
-        printf("\r\n-- %s --\r\n", v ? "v3: capas 1x1 con edge_cvxif" : "v2: C optimizado (P1)");
+    uint64_t cyc[NV];
+    eyenet_trace_t tr[NV];
+    for (int v = 0; v < NV; ++v) {
+        eyenet_use_cvxif = mode[v];
+        printf("\r\n-- %s --\r\n", vname[v]);
         fails += eyenet_selftest();
         eyenet_run(EYENET_GOLD_IN, eyenet_test_out, 0);          // calienta caches
         uint64_t t0 = get_mcycle();
         for (int i = 0; i < 4; ++i) eyenet_run(EYENET_GOLD_IN, eyenet_test_out, 0);
         cyc[v] = (get_mcycle() - t0) / 4;
-        printf("inferencia: %d kciclos = %d ms, ", (int)(cyc[v] / 1000),
-               (int)(cyc[v] * 1000 / core_freq));
-        pr_cpm(cyc[v], MACS);
-        printf(" ciclos/MAC\r\n");
+        printf("inferencia: %d kciclos = %d ms, ", (int)(cyc[v] / 1000), (int)(cyc[v] * 1000 / core_freq));
+        pr_x(cyc[v], MACS);
+        printf(" ciclos/MAC, x");
+        pr_x(cyc[0], cyc[v]);
+        printf(" frente a v2\r\n");
         eyenet_clock = clk;
         eyenet_run(EYENET_GOLD_IN, eyenet_test_out, &tr[v]);
         eyenet_clock = 0;
     }
-    printf("\r\nmejora total: x%d.%02d  (%d ms -> %d ms)\r\n", (int)(cyc[0] / cyc[1]),
-           (int)(cyc[0] * 100 / cyc[1] % 100), (int)(cyc[0] * 1000 / core_freq),
-           (int)(cyc[1] * 1000 / core_freq));
 
-    printf("\r\ncapa tipo     entrada     salida     kciclos v2  kciclos v3  ciclos/MAC v2 -> v3   x\r\n");
-    uint64_t pw[2] = {0, 0};
+    printf("\r\ncapa tipo     entrada     salida      kciclos v2/v3/v4        ciclos/MAC v2/v3/v4\r\n");
+    uint64_t sum[NV][3] = {{0}};
     for (int i = 0; i < EYENET_NLAYERS; ++i) {
         const eyenet_layer_t *L = &EYENET_LAYERS[i];
         uint64_t macs = (uint64_t)L->cout * L->hout * L->hout * (L->type == EYENET_PW ? L->cin : 9);
-        uint64_t a = tr[0].cyc[i], b = tr[1].cyc[i] ? tr[1].cyc[i] : 1;
-        if (L->type == EYENET_PW) pw[0] += a, pw[1] += b;
-        printf("%2d   %s  %2dx%2dx%2d -> %2dx%2dx%2d  %8d    %8d     ", i, tname[L->type], L->cin,
-               L->hin, L->hin, L->cout, L->hout, L->hout, (int)(a / 1000), (int)(b / 1000));
-        pr_cpm(a, macs);
-        printf(" -> ");
-        pr_cpm(b, macs);
-        printf("   x%d.%d\r\n", (int)(a / b), (int)(a * 10 / b % 10));
+        printf("%2d   %s  %2dx%2dx%2d -> %2dx%2dx%2d ", i, tname[L->type], L->cin, L->hin, L->hin,
+               L->cout, L->hout, L->hout);
+        for (int v = 0; v < NV; ++v) printf(" %6d", (int)(tr[v].cyc[i] / 1000));
+        printf("     ");
+        for (int v = 0; v < NV; ++v) {
+            printf(v ? " / " : "");
+            pr_x(tr[v].cyc[i], macs);
+            sum[v][L->type] += tr[v].cyc[i];
+        }
+        printf("\r\n");
     }
-    printf("capas 1x1: %d -> %d kciclos (x%d.%d); resto sin cambios\r\n", (int)(pw[0] / 1000),
-           (int)(pw[1] / 1000), (int)(pw[0] / pw[1]), (int)(pw[0] * 10 / pw[1] % 10));
+    printf("\r\ntotales por tipo (kciclos)   v2      v3      v4\r\n");
+    for (int ty = 0; ty < 3; ++ty)
+        printf("  %s                 %6d  %6d  %6d\r\n", tname[ty], (int)(sum[0][ty] / 1000),
+               (int)(sum[1][ty] / 1000), (int)(sum[2][ty] / 1000));
+    printf("\r\nv2 -> v4: %d ms -> %d ms (x", (int)(cyc[0] * 1000 / core_freq),
+           (int)(cyc[NV - 1] * 1000 / core_freq));
+    pr_x(cyc[0], cyc[NV - 1]);
+    printf(")\r\n");
 
     printf(fails ? "RESULTADO: FALLO\r\n" : "RESULTADO: OK\r\n");
     return fails;

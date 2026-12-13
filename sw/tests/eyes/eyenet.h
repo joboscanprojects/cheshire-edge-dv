@@ -45,5 +45,5 @@ int eyenet_pick_pair(const eyenet_det_t *dets, int n, eyenet_det_t e[2]);
 
 extern int eyenet_use_ref;
 #ifdef EYENET_CVXIF
-extern int eyenet_use_cvxif; // 1 = capas 1x1 con el coprocesador edge_cvxif (P3)
+extern int eyenet_use_cvxif; // coprocesador edge_cvxif (P3): bit 0 capas 1x1, bit 1 capas 3x3
 #endif   // 1 = kernels de referencia (directos, lentos), para comparar

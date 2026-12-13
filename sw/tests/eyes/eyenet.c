@@ -177,7 +177,7 @@ static void layer_pw(const eyenet_layer_t *L, const uint8_t *x, uint8_t *y, int3
 // Requiere cin multiplo de 8 (16, 32, 64 en EyeNet).
 #include "edge_cvxif.h"
 
-int eyenet_use_cvxif = 1;
+int eyenet_use_cvxif = 3;                    // bit 0: capas 1x1, bit 1: capas 3x3 (conv3 / dw3)
 static uint64_t en_wbuf[64 * 64 / 8];        // pesos copiados aqui si no estan alineados a 8
 static uint64_t en_rq[64];                   // operando rs2 de requant por canal de salida
 
@@ -239,6 +239,88 @@ static void layer_pw_cvxif(const eyenet_layer_t *L, const uint8_t *x, uint8_t *y
         default: layer_pw(L, x, y, yout); break;          // cin no multiplo de 8 o > 64
     }
 }
+// ------------------------------------------------------------- 3x3 con edge_cvxif (P3)
+// Ventana 3x3 = 9 MAC = un dot8 (8 valores) + una multiplicacion escalar (el noveno).
+// Los 8 valores van en una palabra en orden de COLUMNAS: [a0 b0 c0 | a1 b1 c1 | a2 b2], con a/b/c
+// las tres filas; el noveno es c2. Asi, al deslizar la ventana una columna (stride 1) basta con
+// v = (v >> 24) | c2 << 40 | a3 << 48 | b3 << 56: 3 cargas por pixel en vez de 9.
+// Los pesos se reordenan igual: wv byte j = w[(j % 3) * 3 + j / 3], y w8 = w[8].
+static inline uint64_t k3_pack_w(const int8_t *k) {
+    uint64_t v = 0;
+    for (int j = 0; j < 8; ++j) v |= (uint64_t)(uint8_t)k[(j % 3) * 3 + j / 3] << (8 * j);
+    return v;
+}
+
+static inline uint64_t k3_col(const uint8_t *r0, const uint8_t *r1, const uint8_t *r2, int q) {
+    return (uint64_t)r0[q] | (uint64_t)r1[q] << 8 | (uint64_t)r2[q] << 16;
+}
+
+// Un canal (dw3): salida Ho x Ho recuantizada
+static void k3_channel_cvx(const uint8_t *p, int PW, int Ho, int s, uint64_t wv, int32_t w8,
+                           int32_t bias, uint64_t rq, uint8_t *y) {
+    for (int r = 0; r < Ho; ++r) {
+        const uint8_t *r0 = p + r * s * PW, *r1 = r0 + PW, *r2 = r1 + PW;
+        uint8_t *yr = y + r * Ho;
+        uint64_t v = k3_col(r0, r1, r2, 0) | k3_col(r0, r1, r2, 1) << 24 |
+                     (uint64_t)r0[2] << 48 | (uint64_t)r1[2] << 56;
+        if (s == 1) {
+            for (int c = 0; c < Ho; ++c) {
+                int32_t c2 = r2[c + 2];
+                int64_t acc = bias + EDGE_DOT8(v, wv) + w8 * c2;
+                yr[c] = EDGE_REQUANT(acc, rq);
+                // la ultima vuelta lee r0/r1[Ho + 2] = primer byte de la fila siguiente (no se usa)
+                v = (v >> 24) | (uint64_t)c2 << 40 | (uint64_t)r0[c + 3] << 48 | (uint64_t)r1[c + 3] << 56;
+            }
+        } else {                             // stride 2: la columna 2 de un pixel es la 0 del siguiente
+            for (int c = 0; c < Ho; ++c) {
+                const int q = 2 * c;
+                int32_t c2 = r2[q + 2];
+                int64_t acc = bias + EDGE_DOT8(v, wv) + w8 * c2;
+                yr[c] = EDGE_REQUANT(acc, rq);
+                v = (v >> 48) | (uint64_t)c2 << 16 | k3_col(r0, r1, r2, q + 3) << 24 |
+                    (uint64_t)r0[q + 4] << 48 | (uint64_t)r1[q + 4] << 56;
+            }
+        }
+    }
+}
+
+static void layer_dw3_cvxif(const eyenet_layer_t *L, const uint8_t *x, uint8_t *y) {
+    pad_copy(x, L->cin, L->hin);
+    const int PW = L->hin + 2, Ho = L->hout;
+    for (int ch = 0; ch < L->cin; ++ch) {
+        const int8_t *k = L->w + ch * 9;
+        k3_channel_cvx(en_pad + ch * PW * PW, PW, Ho, L->stride, k3_pack_w(k), k[8], L->b[ch],
+                       EDGE_RQ_OPS(L->m[ch], L->sh[ch]), y + ch * Ho * Ho);
+    }
+}
+
+// Primera capa (1 canal de entrada, O de salida): la ventana se empaqueta una vez por pixel
+// y se reutiliza para los O canales de salida (O dot8 + O mul por pixel)
+static void layer_conv3_cvxif(const eyenet_layer_t *L, const uint8_t *x, uint8_t *y) {
+    pad_copy(x, 1, L->hin);
+    const int PW = L->hin + 2, Ho = L->hout, s = L->stride, O = L->cout, HoHo = Ho * Ho;
+    uint64_t *wv = en_wbuf;
+    int32_t w8[64];
+    for (int o = 0; o < O; ++o) {
+        wv[o] = k3_pack_w(L->w + o * 9);
+        w8[o] = L->w[o * 9 + 8];
+        en_rq[o] = EDGE_RQ_OPS(L->m[o], L->sh[o]);
+    }
+    for (int r = 0; r < Ho; ++r) {
+        const uint8_t *r0 = en_pad + r * s * PW, *r1 = r0 + PW, *r2 = r1 + PW;
+        for (int c = 0; c < Ho; ++c) {
+            const int q = s * c;
+            uint64_t v = k3_col(r0, r1, r2, q) | k3_col(r0, r1, r2, q + 1) << 24 |
+                         (uint64_t)r0[q + 2] << 48 | (uint64_t)r1[q + 2] << 56;
+            int32_t c2 = r2[q + 2];
+            uint8_t *yp = y + r * Ho + c;
+            for (int o = 0; o < O; ++o, yp += HoHo) {
+                int64_t acc = L->b[o] + EDGE_DOT8(v, wv[o]) + w8[o] * c2;
+                *yp = EDGE_REQUANT(acc, en_rq[o]);
+            }
+        }
+    }
+}
 #endif
 
 void eyenet_run(const uint8_t *in, int32_t *out, eyenet_trace_t *t) {
@@ -249,11 +331,15 @@ void eyenet_run(const uint8_t *in, int32_t *out, eyenet_trace_t *t) {
         uint8_t *y = bufs[i & 1];
         uint64_t t0 = (t && eyenet_clock) ? eyenet_clock() : 0;
         if (eyenet_use_ref) layer_ref(L, x, y, out);
+#ifdef EYENET_CVXIF
+        else if ((eyenet_use_cvxif & 2) && L->type == EYENET_CONV3 && L->cin == 1 && L->cout <= 64)
+            layer_conv3_cvxif(L, x, y);
+        else if ((eyenet_use_cvxif & 2) && L->type == EYENET_DW3) layer_dw3_cvxif(L, x, y);
+        else if ((eyenet_use_cvxif & 1) && L->type == EYENET_PW && L->cin % 8 == 0 && L->cin <= 64)
+            layer_pw_cvxif(L, x, y, out);
+#endif
         else if (L->type == EYENET_CONV3) layer_conv3(L, x, y);
         else if (L->type == EYENET_DW3) layer_dw3(L, x, y);
-#ifdef EYENET_CVXIF
-        else if (eyenet_use_cvxif && L->cin % 8 == 0 && L->cin <= 64) layer_pw_cvxif(L, x, y, out);
-#endif
         else layer_pw(L, x, y, out);
         if (t && eyenet_clock && i < 16) t->cyc[i] = eyenet_clock() - t0;
         if (t && L->m && i < 16) t->ck[i] = en_checksum(y, L->cout * L->hout * L->hout);
