@@ -50,6 +50,11 @@ sources:
   - hw/cvxif/edge_cvxif_pkg.sv
   - hw/cvxif/edge_alu.sv
   - hw/cvxif/edge_cvxif_coprocessor.sv
+  - hw/npu/npu_array.sv
+  - hw/npu/npu_requant.sv
+  - hw/npu/npu_dma.sv
+  - hw/npu/edge_npu.sv
+  - hw/npu/edge_npu_cheshire.sv
   - hw/cheshire_soc.sv
 
   - target: any(simulation, test)

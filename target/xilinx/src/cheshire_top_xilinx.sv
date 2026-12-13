@@ -155,6 +155,21 @@ module cheshire_top_xilinx import cheshire_pkg::*; #(
     ret.ClicNumVsctxts = 4;
     ret.ClicPrioWidth = 1;
   `endif
+    // P2: acelerador edge_npu (gestor AXI externo + registros en 0x4400_0000)
+    ret.AxiExtNumMst = 1;
+  `ifdef USE_CFG_REGS
+    ret.RegExtNumSlv   = 2;
+    ret.RegExtNumRules = 2;
+    ret.RegExtRegionIdx   [1] = 1;
+    ret.RegExtRegionStart [1] = 32'h4400_0000;
+    ret.RegExtRegionEnd   [1] = 32'h4400_1000;
+  `else
+    ret.RegExtNumSlv   = 1;
+    ret.RegExtNumRules = 1;
+    ret.RegExtRegionIdx   [0] = 0;
+    ret.RegExtRegionStart [0] = 32'h4400_0000;
+    ret.RegExtRegionEnd   [0] = 32'h4400_1000;
+  `endif
     return ret;
   endfunction
 
@@ -687,6 +702,32 @@ module cheshire_top_xilinx import cheshire_pkg::*; #(
   // Cheshire SoC //
   //////////////////
 
+  ////////////////////////////
+  // P2: acelerador edge_npu //
+  ////////////////////////////
+
+  axi_mst_req_t npu_axi_req;
+  axi_mst_rsp_t npu_axi_rsp;
+  reg_req_t     npu_reg_req;
+  reg_rsp_t     npu_reg_rsp;
+
+  edge_npu_cheshire #(
+    .AxiAddrWidth ( FPGACfg.AddrWidth     ),
+    .AxiIdWidth   ( FPGACfg.AxiMstIdWidth ),
+    .axi_req_t    ( axi_mst_req_t ),
+    .axi_rsp_t    ( axi_mst_rsp_t ),
+    .reg_req_t    ( reg_req_t     ),
+    .reg_rsp_t    ( reg_rsp_t     )
+  ) i_edge_npu (
+    .clk_i     ( soc_clk     ),
+    .rst_ni    ( rst_n       ),
+    .reg_req_i ( npu_reg_req ),
+    .reg_rsp_o ( npu_reg_rsp ),
+    .axi_req_o ( npu_axi_req ),
+    .axi_rsp_i ( npu_axi_rsp ),
+    .irq_o     (             )
+  );
+
   cheshire_soc #(
     .Cfg                ( FPGACfg ),
     .ExtHartinfo        ( '0 ),
@@ -706,16 +747,16 @@ module cheshire_top_xilinx import cheshire_pkg::*; #(
     .rtc_i              ( rtc_clk_q       ),
     .axi_llc_mst_req_o  ( axi_llc_mst_req ),
     .axi_llc_mst_rsp_i  ( axi_llc_mst_rsp ),
-    .axi_ext_mst_req_i  ( '0 ),
-    .axi_ext_mst_rsp_o  ( ),
+    .axi_ext_mst_req_i  ( npu_axi_req ),
+    .axi_ext_mst_rsp_o  ( npu_axi_rsp ),
     .axi_ext_slv_req_o  ( ),
     .axi_ext_slv_rsp_i  ( '0 ),
 `ifdef USE_CFG_REGS
-    .reg_ext_slv_req_o  ( cfg_reg_req ),
-    .reg_ext_slv_rsp_i  ( cfg_reg_rsp ),
+    .reg_ext_slv_req_o  ( {npu_reg_req, cfg_reg_req} ),
+    .reg_ext_slv_rsp_i  ( {npu_reg_rsp, cfg_reg_rsp} ),
 `else
-    .reg_ext_slv_req_o  ( ),
-    .reg_ext_slv_rsp_i  ( '0 ),
+    .reg_ext_slv_req_o  ( npu_reg_req ),
+    .reg_ext_slv_rsp_i  ( npu_reg_rsp ),
 `endif
     .intr_ext_i         ( '0 ),
     .intr_ext_o         ( ),
