@@ -74,7 +74,7 @@ flowchart LR
 
 ## Verification
 
-No UVM here: **Verilator + cocotb**, with integer Python reference models (UVM work is in [cva6-uvm](#related-projects)).
+The accelerators are verified with **Verilator + cocotb** and integer Python reference models. `tb/` holds a separate UVM environment for SoC peripherals (see also [cva6-uvm](#related-projects)).
 
 | Block | Tests |
 |---|---|
