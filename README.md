@@ -1,4 +1,4 @@
-# cheshire-edge-eyes — INT8 eye detection on a RISC-V SoC, three ways
+# cheshire-edge-dv — INT8 eye detection on a RISC-V SoC, three ways
 
 A complete edge-AI pipeline running on **PULP Cheshire** (CVA6 RV64GC @ 50 MHz) on a **Digilent Genesys 2** (Kintex-7 XC7K325T):
 
@@ -143,14 +143,14 @@ Build options for the demo:
 
 ## Licenses and data
 
-- Based on [PULP Cheshire](https://github.com/pulp-platform/cheshire) (Solderpad Hardware License 0.51); new hardware in this repo is released under the same terms.
+- Based on [PULP Cheshire](https://github.com/pulp-platform/cheshire) (original README: [docs/README_cheshire.md](docs/README_cheshire.md)) (Solderpad Hardware License 0.51); new hardware in this repo is released under the same terms.
 - JPEG decoding: TJpgDec by ChaN (its own permissive license).
 - Camera register tables: ArduCAM (LGPL 2.1).
 - Training data (CelebA, DMD) is **not** redistributed; only scripts and download links are included.
 
 ## Related projects
 
-- [croc-pmu](https://github.com/USER/croc-pmu): open-source power management unit for the PULP Croc SoC (Master's thesis, UPV).
-- [cva6-uvm](https://github.com/USER/cva6-uvm): UVM verification environment for CVA6.
+- [croc-pmu](https://github.com/joboscanprojects/croc-pmu): open-source power management unit for the PULP Croc SoC (Master's thesis, UPV).
+- [cva6-uvm](https://github.com/joboscanprojects/cva6-uvm): UVM verification environment for CVA6.
 
 Author: José Daniel Boscá Candel — Joboscan Projects SL, Valencia (Spain).
