@@ -72,6 +72,10 @@
 #define SCALE           2
 
 #define FB_ADDR         0x81000000UL    // RGB565 framebuffer, 600 KiB
+#define FB_ADDR2        0x81200000UL    // segundo framebuffer (doble buffer), 600 KiB
+#ifndef FB_DBUF
+#define FB_DBUF 1                       // 1 = doble buffer en la VGA
+#endif
 #define FB_BYTES        (SCR_W * SCR_H * 2)
 #define JPG_ADDR        0x80C00000UL    // JPEG frame read from the FIFO
 #define JPG_MAX         (256 * 1024)
@@ -325,6 +329,9 @@ static void cam_read_fifo(uint8_t *dst, uint32_t len) {
 
 // ---------------- VGA ----------------
 
+static uintptr_t vga_front = FB_ADDR;          // buffer que esta mostrando la VGA
+static uint64_t fb_swap_t = 0;                  // cuando se cambio por ultima vez
+
 static void vga_init(void) {
     void *b = (void *)&__vga_base_addr__;
     *reg32(b, AXI_VGA_CONTROL_REG_OFFSET) = 0;
@@ -337,8 +344,8 @@ static void vga_init(void) {
     *reg32(b, AXI_VGA_VERT_FRONT_PORCH_SIZE_REG_OFFSET) = 10;
     *reg32(b, AXI_VGA_VERT_SYNC_SIZE_REG_OFFSET) = 2;
     *reg32(b, AXI_VGA_VERT_BACK_PORCH_SIZE_REG_OFFSET) = 33;
-    *reg32(b, AXI_VGA_START_ADDR_LOW_REG_OFFSET) = (uint32_t)FB_ADDR;
-    *reg32(b, AXI_VGA_START_ADDR_HIGH_REG_OFFSET) = (uint32_t)(FB_ADDR >> 32);
+    *reg32(b, AXI_VGA_START_ADDR_LOW_REG_OFFSET) = (uint32_t)vga_front;
+    *reg32(b, AXI_VGA_START_ADDR_HIGH_REG_OFFSET) = (uint32_t)((uint64_t)vga_front >> 32);
     *reg32(b, AXI_VGA_FRAME_SIZE_REG_OFFSET) = FB_BYTES;
     *reg32(b, AXI_VGA_BURST_LEN_REG_OFFSET) = 15;
     *reg32(b, AXI_VGA_CONTROL_REG_OFFSET) = 1u << AXI_VGA_CONTROL_ENABLE_BIT;
@@ -516,6 +523,24 @@ static void fb_gray2x_any(volatile uint16_t *fb, const uint8_t *g) {
     else fb_gray2x(fb, g);
 }
 
+// ---- doble buffer (P2 paso 8)
+// buffer donde dibujar la siguiente imagen: el que no se ve
+static volatile uint16_t *fb_back(void) {
+    return (volatile uint16_t *)(FB_DBUF && vga_front == FB_ADDR ? FB_ADDR2 : FB_ADDR);
+}
+// la VGA sigue leyendo el buffer anterior hasta acabar el marco en curso (<= 16,7 ms)
+static void fb_wait_free(void) {
+    if (FB_DBUF) while (get_mcycle() - fb_swap_t < core_freq / 40) {}
+}
+// muestra 'fb': axi_vga toma la direccion nueva al empezar el siguiente marco
+static void fb_present(volatile uint16_t *fb) {
+    if (!FB_DBUF) return;
+    fence();                                    // todo lo dibujado ya esta en memoria
+    vga_front = (uintptr_t)fb;
+    *reg32((void *)&__vga_base_addr__, AXI_VGA_START_ADDR_LOW_REG_OFFSET) = (uint32_t)vga_front;
+    fb_swap_t = get_mcycle();
+}
+
 static void fill_rows(volatile uint16_t *fb, int y0, int y1, uint16_t c) {
     uint64_t *d = (uint64_t *)(uintptr_t)fb + y0 * (SCR_W / 4);
     const uint64_t w = 0x0001000100010001ull * c;
@@ -583,7 +608,7 @@ int main(void) {
     rtc_freq = CHS_REGS->rtc_freq.f.ref_freq;
     core_freq = clint_get_core_freq(rtc_freq, 2500);
     uart_init(&__uart_base_addr__, core_freq, __BOOT_BAUDRATE);
-    printf("\r\n== OV5642 -> ojos abiertos/cerrados en CVA6, v17 (P3 edge_cvxif: %s, P2 edge_npu: %s) ==  core %d MHz\r\n",
+    printf("\r\n== OV5642 -> ojos abiertos/cerrados en CVA6, v18 (P3 edge_cvxif: %s, P2 edge_npu: %s) ==  core %d MHz\r\n",
            P3_CVXIF ? "SI" : "NO", P2_NPU ? "SI" : "NO", (int)(core_freq / 1000000));
 
     volatile uint16_t *fb = (volatile uint16_t *)FB_ADDR;
@@ -598,6 +623,7 @@ int main(void) {
     // 1) las dos redes, bit a bit contra sus vectores golden
     int bad = eyes_cls_selftest() + eyenet_selftest();
     printf("%s\r\n", bad ? "REDES: FALLO en los vectores golden" : "REDES: OK (bit a bit)");
+    printf("VGA: %s\r\n", FB_DBUF ? "doble buffer (0x81000000 / 0x81200000)" : "un buffer");
 #if P2_NPU
     printf("edge_npu: %d capas 1x1 del detector en el acelerador%s\r\n", eyenet_npu_init(),
            eyenet_npu_init() ? "" : " (NO PRESENTE: todo en CPU/edge_cvxif)");
@@ -663,6 +689,8 @@ int main(void) {
         closed_run = cls == 1 ? closed_run + 1 : 0;
 
         // pantalla
+        fb = fb_back();                     // se dibuja en el buffer que no se ve
+        fb_wait_free();
         fb_gray2x_any(fb, gray);
         uint16_t st = cls < 0 ? C_GRAY : cls == 1 ? (closed_run >= CLOSED_ALERT ? C_RED : C_YEL) : C_GREEN;
         for (int k = 0; k < nd; ++k)       // todas las detecciones (gris), la pareja en color
@@ -695,6 +723,7 @@ int main(void) {
         q = itoa10((int)(10 * core_freq / per % 10), q);
         *q++ = ' '; *q++ = 'F'; *q++ = 'P'; *q++ = 'S'; *q = 0;
         text(fb, SCR_W - 6 * 3 * 7 - 10, SCR_H - 32, line, C_WHITE, 3);
+        fb_present(fb);                     // se muestra la imagen completa
         printf("f%u %d.%d FPS | espera %d, SPI %d, JPEG %d, pre %d, det %d, cls %d, vga %d ms | %d ojos",
                (unsigned)frame++, (int)(10 * core_freq / per / 10), (int)(10 * core_freq / per % 10),
                (int)((tw - t0) / ms), (int)((t1 - tw) / ms), (int)((t2 - t1) / ms), (int)((t3 - t2) / ms),

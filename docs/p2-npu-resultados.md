@@ -12,8 +12,8 @@ programa y la misma red, y dan los mismos bytes que la referencia entera en Pyth
 | Detector | 417 ms (6,06 ciclos/MAC) | 115 ms (×3,6) | **70 ms (×5,9)** |
 | Capas 1x1 del detector | 14,9 Mciclos | 2,36 Mciclos | **0,14 Mciclos** (×17 frente a P3) |
 | Clasificador | 363 ms | 44 ms | 44–48 ms (sigue en P3) |
-| Demo con cámara (ojos detectados) | 1,2 FPS | 2,3–2,7 FPS | **2,6 FPS** |
-| Demo sin ojos (sin clasificador) | — | — | **3,3 FPS** |
+| Demo con cámara (ojos detectados) | 1,2 FPS | 2,3–2,7 FPS | **2,6 FPS** (v16) / **2,7** (v18) |
+| Demo sin ojos (sin clasificador) | — | — | **3,1–3,3 FPS** (v16) / **3,2–3,4** (v18); el JPEG varía con la escena |
 | Resultado | golden bit a bit | golden bit a bit | golden bit a bit, 0 errores AXI |
 
 ## edge_npu (P2)
@@ -90,6 +90,45 @@ Tiempos por imagen (ms) con P2 + P3, medidos en placa:
 
 Con P2 + P3, el detector deja de ser la etapa más lenta. JPEG, el escalado y la escritura del framebuffer (todo en la CPU) se llevan ahora unos 235 ms de los ~370 ms de cada imagen.
 
+## Framebuffer con el iDMA de Cheshire y doble buffer (pasos 7 y 8)
+
+Escribir el framebuffer (gris 320×240 a RGB565 640×480, 600 KB) era la tercera etapa más lenta de la demo. Antes de tocarla se midió (`fb_bw`, `fb_stress`):
+
+| Escritura | ciclos / 8 B | MB/s |
+|---|---|---|
+| CPU `sd` → DRAM (patrón de `fb_gray2x`) | 29 | 13 |
+| CPU `sd` → SPM sin caché | 6,1 | 65 |
+| iDMA 1D / 2D (ráfagas largas) | 1,1 | 343–350 |
+
+- **Lo que limita a la CPU** no es la instrucción (1 `sd` cada 3 ciclos), sino el camino write-through: una escritura AXI por `sd` hasta el LLC y la DRAM.
+- **El iDMA** copia el marco entero en 1,7 ms, y lanzar un trabajo cuesta 175 ciclos.
+
+Versión probada (v17):
+- La CPU escribe solo las filas pares del framebuffer (la mitad de escrituras).
+- Un único trabajo 2D del iDMA copia cada fila par en la impar, con ráfagas de 1 beat.
+- Hay espera con límite de tiempo, comprobación completa del primer marco y vuelta a la CPU si algo falla.
+
+| | v16 (CPU) | v17/v18 (CPU + iDMA; v18 con doble buffer) |
+|---|---|---|
+| vga sin ojos | 51–52 ms | **40 ms** |
+| vga con ojos | 59 ms | **46 ms** |
+| FPS sin ojos / con ojos (misma escena) | 3,1 / 2,6 | **3,2 / 2,7** |
+
+**Doble buffer (v18, paso 8):**
+- En `axi_vga_fetcher.sv`, `START_ADDR` solo se toma al acabar de pedir el marco en curso, así que se puede cambiar en cualquier momento sin perder la sincronía.
+- Cada imagen se dibuja entera en el buffer que no se ve (0x8100_0000 / 0x8120_0000) y al final se cambia `START_ADDR`. Antes de volver a escribir en el buffer anterior se esperan ≥ 25 ms.
+- Cuesta 0 ms. La demo v18 (iDMA + doble buffer) da **2,7 FPS con ojos y 3,2–3,4 sin ojos** (vga 40 / 46 ms).
+
+Con doble buffer siguen viéndose algunas líneas finas. Eso demuestra que **no son tearing**: la VGA nunca lee el buffer que se está escribiendo. Son lecturas de la VGA que llegan tarde mientras el iDMA ocupa la DRAM, aunque sea con ráfagas de 1 beat. Con la CPU sola (v16) no aparecen. Para quitarlas del todo haría falta dar prioridad a la VGA en el crossbar/LLC o una FIFO mayor en `axi_vga`, y las dos cosas son cambios de hardware.
+
+
+Hallazgos (para quien use iDMA + axi_vga en Cheshire):
+1. **iDMA leyendo de la SPM con la VGA activa cuelga el sistema** en el primer marco (sin VGA, `fb_bw` sí funcionaba). Con origen en DRAM no pasa. No se investigó la causa en el LLC; se evita la SPM.
+2. **La cola de trabajos del iDMA tiene 2 entradas** (`DmaJobFifoDepth = 2`) y el frontend retiene 1 más. Pedir más trabajos sin esperar provocó filas sin copiar y una espera eterna. Como mucho 2 en vuelo.
+3. **`axi_vga` no se realinea si pierde un dato.** Con ráfagas largas del iDMA, las lecturas de la VGA llegan tarde y la imagen queda girada para siempre. Reiniciarla en cada marco hace que el monitor pierda la señal unos segundos. La solución es limitar las ráfagas del iDMA a 1 beat (`SRC/DST_REDUCE_LEN`, `MAX_LLEN = 0` en `CONF`); 4 beats todavía no bastaban.
+4. **Quedan algunas líneas finas** incluso con doble buffer. Son lecturas tardías de la VGA mientras trabaja el iDMA, no tearing.
+   - Probar a duplicar por bloques de 8 filas o a componer en un buffer aparte de la DRAM lo empeoró.
+
 ## Verificación (sin UVM: Verilator + cocotb + referencia entera en Python)
 
 - **`npu_array`:** 500 bloques aleatorios contra `npu_ref.tile`, incluido el caso de 1 beat y el banco sombra.
@@ -116,7 +155,7 @@ Con P2 + P3, el detector deja de ser la etapa más lenta. JPEG, el escalado y la
 
 ## Siguientes pasos posibles
 
-1. **iDMA de Cheshire para el framebuffer:** hoy son ~52 ms por imagen, con escrituras de bytes a ~12 MB/s.
+1. **Prioridad para la VGA en el crossbar/LLC, o una FIFO mayor en `axi_vga`:** quitaría las líneas que deja el iDMA.
 2. **Unidad depthwise 3x3 en la NPU,** o la conv3 con im2col en el DMA: son el 73 % del detector.
 3. **Solapar CPU y NPU:** preparar la siguiente capa o la siguiente imagen mientras la NPU calcula, con la interrupción `irq_o` ya disponible.
 4. **Matriz 16×16:** en EyeNet daría poco, porque las 1x1 ya son el 4 % del detector.
