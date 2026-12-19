@@ -17,7 +17,6 @@
 
 // v15 (P3): igual que v14 (pantalla con escrituras de 64 bits y remuestreo desenrollado), con el detector y el clasificador en el coprocesador CV-X-IF edge_cvxif
 // (dot8 / requant). Con -DP3_CVXIF=0 se compila la version de P1 para comparar.
-#define FB_IDMA 0
 #define FB_IDMA_LLEN 0
 #include "regs/cheshire.h"
 #include "regs/axi_vga.h"
