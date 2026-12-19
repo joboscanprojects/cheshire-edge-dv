@@ -24,6 +24,8 @@
     asm(".insn r 0x7b, 1, 0x10, %0, %1, %2" : "=r"(_r) : "r"(a), "r"(b)); _r; })
 #define REQUANT(acc, ms) ({ uint64_t _r; \
     asm(".insn r 0x7b, 1, 0x11, %0, %1, %2" : "=r"(_r) : "r"(acc), "r"(ms)); _r; })
+// Marcador para la ILA: un dot8 con rs1 = 0xDEADBEEFCAFEF00D justo antes del benchmark
+#define MARK_ILA() do { uint64_t _r; asm volatile(".insn r 0x7b, 1, 0x10, %0, %1, %2" : "=r"(_r) : "r"(0xDEADBEEFCAFEF00Dull), "r"(0ull)); } while (0)
 #define RQ_OPS(m, sh) ((uint64_t)((m) & 0xFFFF) | ((uint64_t)((sh) & 0x3F) << 16))
 
 // ---------------------------------------------------------------- referencias en C
@@ -126,6 +128,7 @@ int main(void) {
     for (int k = 0; k < 10; ++k) pw_scalar();
     uint64_t t_sc = get_mcycle() - t0;
     t0 = get_mcycle();
+    MARK_ILA();
     for (int k = 0; k < 10; ++k) pw_dot8();
     uint64_t t_cp = get_mcycle() - t0;
     bad = 0;

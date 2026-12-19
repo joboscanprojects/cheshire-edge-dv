@@ -28,3 +28,10 @@ package = false
 
 [tool.setuptools]
 py-modules = []
+
+[dependency-groups]
+dev = [
+    "cocotb>=1.9,<2",
+    "cocotbext-axi>=0.1.28",
+    "numpy>=2.4.6",
+]
