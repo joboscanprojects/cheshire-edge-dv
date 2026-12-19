@@ -1,3 +1,6 @@
+# Copyright 2026 Joboscan Projects SL
+# SPDX-License-Identifier: Apache-2.0
+#
 """Rebuild the JPEG frames that arducam_vga v13 sends over the UART.
 
 Live from the serial port (close picocom first):

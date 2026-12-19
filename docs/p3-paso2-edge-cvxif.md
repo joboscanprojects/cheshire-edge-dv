@@ -244,7 +244,7 @@ En total son **221 bits × 4096 muestras**. Para quitar la ILA: `DebugIla = 1'b0
 1. Abrir Vivado con `vivado &`, ir a **Open Hardware Manager → Open Target → Auto Connect**. Antes hay que cerrar cualquier `openFPGALoader`.
 2. Indicar el fichero de sondas, en la Tcl Console:
    ```tcl
-   set ltx /home/joboscan/JoboscanLabs/cheshire-edge-dv/target/xilinx/out/cheshire.genesys2.ltx
+   set ltx <repo>/target/xilinx/out/cheshire.genesys2.ltx
    set dev [get_hw_devices xc7k325t_0]
    set_property PROBES.FILE $ltx $dev
    set_property FULL_PROBES.FILE $ltx $dev
@@ -272,7 +272,7 @@ En total son **221 bits × 4096 muestras**. Para quitar la ILA: `DebugIla = 1'b0
 
 Exportar a CSV para contar ciclos:
 ```tcl
-write_hw_ila_data -force -csv_file /home/joboscan/ila_dot8.csv [current_hw_ila_data]
+write_hw_ila_data -force -csv_file ila_dot8.csv [current_hw_ila_data]
 ```
 
 Qué medir:

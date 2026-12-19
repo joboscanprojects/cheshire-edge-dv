@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // P2, paso 4: primera prueba en placa de edge_npu (acelerador desacoplado).
 //   1) VERSION en 0x4400_0028
 //   2) capas 1x1 aleatorias (uint8 e int32) comparadas con la referencia en C

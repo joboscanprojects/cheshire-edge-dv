@@ -149,7 +149,7 @@ Hallazgos (para quien use iDMA + axi_vga en Cheshire):
 
 ## Qué ha costado
 
-- **Vivado 2025.1:** dio segfault en los informes de síntesis (después de `report_cdc`). La implementación se reanudó desde la síntesis con `util/p2_reanudar_impl.tcl`.
+- **Vivado 2025.1:** dio segfault en los informes de síntesis (después de `report_cdc`). La implementación se reanudó desde el checkpoint de síntesis.
 - **Placa:** openFPGALoader dejaba DONE = 0. Se programa con Hardware Manager.
 - **`npu_hello`:** al principio no cabía en la SPM (64 KB); se redujeron los buffers.
 

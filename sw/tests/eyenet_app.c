@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // Cheshire: prueba del detector de ojos INT8 en el CVA6 (sin camara).
 // Comprueba los vectores golden bit a bit, mide la inferencia y el tiempo de cada capa.
 //

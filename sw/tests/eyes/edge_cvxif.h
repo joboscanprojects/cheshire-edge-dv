@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // cheshire-edge-dv · P3 · Instrucciones del coprocesador CV-X-IF edge_cvxif
 //
 //   EDGE_DOT8(a, w)       = sum_{i=0..7} u8(a.b[i]) * s8(w.b[i])                 (int64_t)

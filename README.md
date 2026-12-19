@@ -1,5 +1,7 @@
 # cheshire-edge-dv — INT8 eye detection on a RISC-V SoC, three ways
 
+[![verif](https://github.com/joboscanprojects/cheshire-edge-dv/actions/workflows/verif.yml/badge.svg)](https://github.com/joboscanprojects/cheshire-edge-dv/actions/workflows/verif.yml)
+
 A complete edge-AI pipeline running on **PULP Cheshire** (CVA6 RV64GC @ 50 MHz) on a **Digilent Genesys 2** (Kintex-7 XC7K325T):
 
 **OV5642 camera → JPEG decode → eye detector (EyeNet, INT8) → eye strip → open/closed classifier (INT8) → VGA output**
@@ -74,7 +76,9 @@ flowchart LR
 
 ## Verification
 
-The accelerators are verified with **Verilator + cocotb** and integer Python reference models. `tb/` holds a separate UVM environment for SoC peripherals (see also [cva6-uvm](#related-projects)).
+The accelerators are verified with **Verilator + cocotb** and integer Python reference models. Run everything with `make -C verif`.
+
+`tb/` holds two small UVM-based benches that run on both Verilator and xsim: a smoke test and a directed loopback test of the Cheshire UART. The latter found a [bug in the PULP UART](docs/findings.md).
 
 | Block | Tests |
 |---|---|
@@ -82,8 +86,10 @@ The accelerators are verified with **Verilator + cocotb** and integer Python ref
 | `npu_array` | 500 random tiles vs `npu_ref.tile`, incl. 1-beat tiles and shadow bank |
 | `npu_requant` | Edge and random values vs `requant()` |
 | `npu_dma` | Round-trip with and without 40 % back-pressure, concurrent rd/wr, throughput; AXI rule monitor (4 KB, `wlast`) |
-| `edge_npu` top | 100 random layers with 30 % back-pressure + the 7 real EyeNet 1×1 layers, bit-exact |
+| `edge_npu` top | Random layers with and without 30 % back-pressure (25 by default, `N_RANDOM=100` for more) + the 7 real EyeNet 1×1 layers, bit-exact |
 | On the board | `npu_hello` 29/29 layers incl. cache-coherence test; `eyenet_npu_app` 2/2 golden in every variant |
+
+The test images are synthetic (drawn by [`gen_golden.c`](sw/tests/eyes/gen_golden.c)) and the expected values come from the direct, non-optimised C kernels. The board results above were taken with an earlier set of test images; the networks have not changed.
 
 Every block was also checked with **fault injection**, and each fault was caught. Examples:
 - snap without the last beat;
@@ -110,11 +116,11 @@ hw/cvxif/          edge_cvxif coprocessor (P3)
 hw/npu/            edge_npu: array, requant, DMA, top, Cheshire wrapper (P2)
 verif/cvxif/       cocotb testbenches + Python reference (P3)
 verif/npu/         cocotb testbenches (array, requant, dma, top) + npu_ref.py (P2)
+tb/                UVM smoke test and directed UART test
 sw/tests/eyes/     detector and classifier in C, kernels, drivers (edge_cvxif.h, edge_npu.h)
 sw/tests/          board apps: demo, benchmarks, hello tests
-pytorch/           training, QAT, golden models and C generators
 target/xilinx/     Genesys 2 top level and Vivado scripts
-util/              integration and patch scripts
+util/              flashing, debug and UART monitor scripts
 docs/              design notes, results, images
 ```
 
@@ -124,8 +130,10 @@ docs/              design notes, results, images
 # bitstream (Vivado 2025.1)
 make chs-xilinx-genesys2 VIVADO=vivado
 
-# simulation (Verilator + cocotb), e.g. the NPU top level
-make -C verif/npu/top
+# simulation: all testbenches, or only one
+# (Verilator >= 5.020, cocotb 1.9, cocotbext-axi, numpy; Bender to locate CVA6)
+make -C verif
+make -C verif npu/top
 
 # demo app, booted from DRAM via the SD card
 ./mk_dram_sd.sh sw/tests/arducam_eyes_cvxif
@@ -143,14 +151,23 @@ Build options for the demo:
 
 ## Licenses and data
 
-- Based on [PULP Cheshire](https://github.com/pulp-platform/cheshire) (original README: [docs/README_cheshire.md](docs/README_cheshire.md)) (Solderpad Hardware License 0.51); new hardware in this repo is released under the same terms.
-- JPEG decoding: TJpgDec by ChaN (its own permissive license).
-- Camera register tables: ArduCAM (LGPL 2.1).
-- Training data (CelebA, DMD) is **not** redistributed; only scripts and download links are included.
+Each source file states its license in the `SPDX-License-Identifier` line.
+
+| Part | License |
+|---|---|
+| Files from [PULP Cheshire](https://github.com/pulp-platform/cheshire) ([original README](docs/README_cheshire.md)) | Solderpad 0.51 for hardware, Apache 2.0 for software ([LICENSE](LICENSE)) |
+| New hardware (`hw/npu/`, `hw/cvxif/`) | [Apache 2.0](LICENSES/Apache-2.0.txt) with [Solderpad 2.0](https://solderpad.org/licenses/SHL-2.0/). `compressed_instr_decoder.sv` and `copro_alu.sv` come from CVA6 (Thales) |
+| New software and testbenches | [Apache 2.0](LICENSES/Apache-2.0.txt) |
+| JPEG decoder (`sw/tests/tjpgd/`) | TJpgDec by ChaN, own permissive license |
+| Camera register tables (`ov5642*_regs.h`) | ArduCAM, [LGPL 2.1](LICENSES/LGPL-2.1.txt) |
+| Network weights (`eyenet_params.h`, `eyes_params.h`) | **Research and evaluation only**, see below |
+
+The networks were trained with the CelebA and DMD datasets, whose terms restrict their use. The weights are therefore not covered by the open source licenses and are not meant for commercial products: train the networks with your own data for that. The hardware does not depend on them.
+
+This repository contains no images from those datasets. The training code is not included.
 
 ## Related projects
 
 - [croc-pmu](https://github.com/joboscanprojects/croc-pmu): open-source power management unit for the PULP Croc SoC (Master's thesis, UPV).
-- [cva6-uvm](https://github.com/joboscanprojects/cva6-uvm): UVM verification environment for CVA6.
 
 Author: José Daniel Boscá Candel — Joboscan Projects SL, Valencia (Spain).

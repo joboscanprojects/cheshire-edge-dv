@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // Prueba del clasificador contra los vectores golden: checksums por capa, GAP y FC bit a bit.
 // En el PC:  gcc -O2 -o eyes_cls_test eyes_cls_test.c eyes_cls.c -lm && ./eyes_cls_test
 // En Cheshire se llama a eyes_cls_selftest() desde la app (usa printf de Cheshire).

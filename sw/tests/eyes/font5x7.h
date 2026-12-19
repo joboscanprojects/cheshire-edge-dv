@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // Fuente 5x7 minima para la VGA: mayusculas, digitos y unos pocos signos.
 // Cada glifo son 7 filas de 5 bits (bit 4 = columna izquierda).
 #pragma once

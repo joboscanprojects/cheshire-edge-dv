@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // P3: detector de ojos con el coprocesador edge_cvxif (dot8 / requant).
 // Compara en la placa tres versiones del detector:
 //   v2: C optimizado (linea base P1)

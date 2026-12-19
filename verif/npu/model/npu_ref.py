@@ -1,3 +1,6 @@
+# Copyright 2026 Joboscan Projects SL
+# SPDX-License-Identifier: Apache-2.0
+#
 """Modelo de referencia de edge_npu (P2): matriz 8x8 y recuantizacion.
 
 Misma aritmetica que rq() de eyenet.c, requant_fixed() de golden_eyenet.py y edge_alu (P3).

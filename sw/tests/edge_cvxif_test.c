@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // P3, paso 2: coprocesador CV-X-IF propio (edge_cvxif_coprocessor) en placa.
 //
 // Instrucciones (opcode custom-3 = 0x7B, funct3 = 1, tipo R):

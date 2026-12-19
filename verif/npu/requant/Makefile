@@ -1,3 +1,6 @@
+# Copyright 2026 Joboscan Projects SL
+# SPDX-License-Identifier: Apache-2.0
+#
 REPO ?= $(abspath ../../..)
 SIM             ?= verilator
 TOPLEVEL_LANG    = verilog

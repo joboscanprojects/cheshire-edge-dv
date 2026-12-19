@@ -1,3 +1,6 @@
+# Copyright 2026 Joboscan Projects SL
+# SPDX-License-Identifier: Apache-2.0
+#
 """cocotb: npu_array (8x8, producto exterior, dos bancos) contra NumPy."""
 import os
 import random

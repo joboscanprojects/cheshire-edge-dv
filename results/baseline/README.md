@@ -16,7 +16,7 @@ Cheshire on Genesys2 (XC7K325T), 50 MHz. OV5642 camera, EyeNet INT8 detector + o
 
 Neural networks are 70 % of the frame: the upper bound with infinitely fast inference is ~3.4 FPS.
 
-## FPGA resources (`utilization.rpt`, `timing.rpt`)
+## FPGA resources (`utilization.rpt`)
 
 | Resource | Used | Available | % |
 |---|---|---|---|
@@ -29,7 +29,8 @@ Timing met: WNS +0.034 ns, WHS +0.050 ns.
 
 ## Inference benchmarks (`eyenet_layers.txt`, `eyes_cls.txt`)
 
-Both apps check golden vectors bit-exact against the Python reference: `RESULTADO: OK`.
+The logs were taken with the first set of test images, replaced since by synthetic
+ones (the networks are the same). Both apps check golden vectors bit-exact against the Python reference: `RESULTADO: OK`.
 
 | Network | MMAC | Reference C (v1) | Optimized C (v2) | Cycles/MAC (v2) |
 |---|---|---|---|---|

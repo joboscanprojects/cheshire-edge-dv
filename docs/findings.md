@@ -25,4 +25,4 @@ Still present upstream at commit d8454a2 (2026-08-24).
 
 **Impact.** Low in practice (divisor 1 is 3.125 Mbaud at 50 MHz), but it is a silent deviation from the 16550 register model that software cannot detect.
 
-**Status.** To be reported upstream.
+**Status.** Not yet reported upstream.

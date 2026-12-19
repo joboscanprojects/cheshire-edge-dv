@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // P3: clasificador de ojos (abierto / cerrado) con el coprocesador edge_cvxif (dot8 / requant).
 // Compara en la placa:
 //   v2: C optimizado (linea base P1, 181 ms)

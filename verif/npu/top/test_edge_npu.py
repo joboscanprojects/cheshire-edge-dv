@@ -1,3 +1,6 @@
+# Copyright 2026 Joboscan Projects SL
+# SPDX-License-Identifier: Apache-2.0
+#
 """cocotb: edge_npu completo (registros + DMA + matriz + recuantizacion) con memoria AXI.
 
 1) Las 7 capas 1x1 reales de EyeNet con los 2 vectores golden (entrada, pesos, parametros y salida

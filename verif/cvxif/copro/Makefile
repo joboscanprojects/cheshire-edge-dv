@@ -1,3 +1,6 @@
+# Copyright 2026 Joboscan Projects SL
+# SPDX-License-Identifier: Apache-2.0
+#
 # cocotb + Verilator: edge_cvxif_coprocessor completo (decodificador + ALU) por CV-X-IF
 #   make             usa el CVA6 que resuelve Bender en el repo
 #   make CVA6=<ruta> si quieres otro checkout

@@ -1,3 +1,6 @@
+# Copyright 2026 Joboscan Projects SL
+# SPDX-License-Identifier: Apache-2.0
+#
 # Same UVM testbench on Verilator and xsim.
 #   make verilator TB=uart
 #   make xsim      TB=uart          (Vivado settings64.sh loaded)

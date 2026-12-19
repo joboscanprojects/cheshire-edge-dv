@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // P2 paso 7 (iDMA): medir antes de cambiar la demo. Cuanto cuesta escribir el framebuffer con la
 // CPU (sd a DRAM o a SPM) y cuanto con el iDMA de Cheshire (1D, y 2D para duplicar filas).
 //   make sw/tests/fb_bw.gpt.bin CHS_SW_GCC_BINROOT=/opt/riscv64/bin     (corre desde SPM)

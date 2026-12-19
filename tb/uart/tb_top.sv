@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // Directed loopback smoke test for the Cheshire UART (reg_uart_wrap, 16550-compatible).
 // TX is wired to RX: every byte written to THR must come back on RBR.
 `timescale 1ns/1ps

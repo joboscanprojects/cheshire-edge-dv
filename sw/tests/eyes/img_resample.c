@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // Remuestreo de imagenes gris uint8 identico al de Pillow (PIL Image.resize, 8 bits):
 // filtro separable (primero horizontal, luego vertical), coeficientes normalizados en coma fija
 // de 22 bits y redondeo como libImaging/Resample.c. Asi el preprocesado en Cheshire da los

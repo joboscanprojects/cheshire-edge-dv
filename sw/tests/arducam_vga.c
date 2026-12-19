@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // ArduCAM Mini 5MP Plus (OV5642) -> Cheshire VGA, live video in JPEG mode.  v13
 //
 // v13: DUMP_EVERY_MS > 0 sends one JPEG frame over the UART every DUMP_EVERY_MS, as hex

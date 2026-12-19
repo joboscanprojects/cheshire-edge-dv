@@ -1,3 +1,6 @@
+# Copyright 2026 Joboscan Projects SL
+# SPDX-License-Identifier: Apache-2.0
+#
 """cocotb: npu_dma (AXI4 2D) contra una memoria AXI de cocotbext-axi.
 
 Ida y vuelta: memoria (2D) -> buffer local -> memoria (otra forma 2D) y comparacion byte a byte.

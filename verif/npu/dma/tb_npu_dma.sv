@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // Envoltorio para cocotb: npu_dma + buffer local de 4096 x 64 bits (BRAM, lectura con latencia 1)
 module tb_npu_dma (
     input  logic        clk_i,

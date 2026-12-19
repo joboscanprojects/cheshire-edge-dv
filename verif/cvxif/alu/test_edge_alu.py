@@ -1,3 +1,6 @@
+# Copyright 2026 Joboscan Projects SL
+# SPDX-License-Identifier: Apache-2.0
+#
 """cocotb: edge_alu contra el modelo de referencia (dot8 / requant)."""
 import os
 import random

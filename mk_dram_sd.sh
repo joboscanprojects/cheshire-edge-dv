@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2026 Joboscan Projects SL
+# SPDX-License-Identifier: Apache-2.0
+#
 # Imagen de SD para ejecutar una app de Cheshire desde DRAM (sin el limite de 64 KB de la SPM).
 #
 # Usa el mismo camino que linux.%.gpt.bin: el boot ROM carga el ZSL (zero-stage loader) en la

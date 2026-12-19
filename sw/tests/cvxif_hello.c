@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // P3, paso 1: comprobar en placa el camino CVA6 -> CV-X-IF -> coprocesador de ejemplo.
 //
 // Instrucciones del cvxif_example_coprocessor (opcode custom-3 = 0x7B, funct3 = 1):

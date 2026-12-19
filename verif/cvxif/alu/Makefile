@@ -1,3 +1,6 @@
+# Copyright 2026 Joboscan Projects SL
+# SPDX-License-Identifier: Apache-2.0
+#
 # cocotb + Verilator: test unitario de edge_alu
 #   make            (N_RANDOM=20000 por defecto)
 #   make N_RANDOM=200000

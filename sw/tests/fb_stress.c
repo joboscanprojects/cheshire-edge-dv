@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // P2 paso 7c: el framebuffer con iDMA se cuelga en la demo pero no en fb_bw. Diferencias: la VGA
 // esta leyendo el framebuffer, el origen del iDMA es la SPM por el alias sin cache, y hay varios
 // trabajos seguidos. Este programa prueba 4 variantes con la VGA activa, 100 marcos cada una, de

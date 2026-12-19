@@ -10,7 +10,7 @@
 | `sw/tests/eyes/edge_npu.h` | Driver: registros, `npu_pack_layer` (traspone W y empaqueta PR una vez), `npu_start` / `npu_wait` / `npu_run`. |
 | `sw/tests/npu_hello.c` | Prueba en placa: VERSION, 29 capas 1x1 (uint8 e int32) contra la referencia en C, más la prueba de coherencia de Y. |
 
-Los cambios en el top los aplica `util/p2_integrar_cheshire.py`, que comprueba que cada fragmento aparece exactamente una vez y deja copias en `*.orig`.
+Los cambios en el top ya están aplicados en este repositorio.
 
 ## Mapa de direcciones
 
@@ -33,8 +33,6 @@ Los registros de dirección son de 32 bits, así que los buffers tienen que esta
 ## Pasos
 
 ```bash
-python3 util/p2_integrar_cheshire.py
-git diff --stat
 make -C target/xilinx            # o tu orden de síntesis habitual
 make sw/tests/npu_hello.gpt.bin CHS_SW_GCC_BINROOT=/opt/riscv64/bin
 ```

@@ -1,3 +1,9 @@
+// Copyright 2026 Joboscan Projects SL
+//
+// Quantised network weights. They were trained with third-party datasets (CelebA, DMD)
+// whose terms restrict their use: these weights are provided for research and evaluation
+// only and are not covered by the open source licenses of this repository.
+//
 // Generado por gen_eyes_c.py desde eyes_qat_params.npz. No editar.
 #pragma once
 #include <stdint.h>

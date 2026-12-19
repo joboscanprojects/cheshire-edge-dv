@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // P2 paso 5: detector de ojos con el acelerador desacoplado edge_npu (capas 1x1) y el
 // coprocesador edge_cvxif (capas 3x3) en el mismo bitstream. Compara en la placa:
 //   v2: C optimizado (linea base P1)                       cvxif 0, npu 0

@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // cheshire-edge-dv · P2 · driver de edge_npu (acelerador desacoplado con DMA propio).
 //
 // La CPU deja en memoria X [C][P] uint8, W traspuesta [C][O8] int8 y PR [O8] {sh, M, b},

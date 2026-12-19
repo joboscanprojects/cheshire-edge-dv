@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // ArduCAM Mini 5MP Plus (OV5642) -> deteccion de ojos y ojos abiertos/cerrados en el CVA6.  v14
 //
 // Por frame: captura JPEG 320x240 por SPI -> TJpgDec en gris -> 96x96 (como to_96 de PIL)

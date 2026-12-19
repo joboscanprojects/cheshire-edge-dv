@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // Detector EyeNet INT8 en C entero. Ver eyenet.h.
 // Con -DEYENET_CVXIF las capas 1x1 usan el coprocesador edge_cvxif (dot8 / requant).
 // Con -DEYENET_NPU las capas 1x1 van al acelerador desacoplado edge_npu (P2) y el resto sigue

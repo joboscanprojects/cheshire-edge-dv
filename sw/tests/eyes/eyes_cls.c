@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // EyeNet INT8 en C entero. Ver eyes_cls.h.
 //
 // Capa conv:  acc = sum(x_u8 * w_i8) + b_i32 ;  y = clamp((acc*M + 2^(sh-1)) >> sh, 0, 255)

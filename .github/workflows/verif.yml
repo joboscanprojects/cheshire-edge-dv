@@ -1,0 +1,28 @@
+# Copyright 2026 Joboscan Projects SL
+# SPDX-License-Identifier: Apache-2.0
+
+name: verif
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  cocotb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Verilator and cocotb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y verilator
+          python3 -m venv .venv
+          .venv/bin/pip install "cocotb>=1.9,<2" "cocotbext-axi==0.1.28" numpy
+      - name: Get CVA6 (instruction decoder used by cvxif/copro)
+        run: git clone --depth 1 -b pulp-v2.0.0 https://github.com/pulp-platform/cva6.git ../cva6
+      - name: Run the testbenches
+        run: |
+          source .venv/bin/activate
+          make -C verif CVA6=$PWD/../cva6

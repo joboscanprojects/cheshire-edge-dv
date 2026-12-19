@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // EyeNet INT8 (03_drowsiness): franja de ojos 64x32 uint8 -> abiertos / cerrados.
 // Aritmetica entera identica a golden_eyes.py (requant fixed, M_int de 16 bits).
 #pragma once

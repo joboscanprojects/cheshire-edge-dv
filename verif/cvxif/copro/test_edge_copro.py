@@ -1,3 +1,6 @@
+# Copyright 2026 Joboscan Projects SL
+# SPDX-License-Identifier: Apache-2.0
+#
 """cocotb: edge_cvxif_coprocessor por la interfaz CV-X-IF (issue/register -> result).
 
 Comprueba la decodificacion (incluido el rechazo de instrucciones ajenas), el protocolo

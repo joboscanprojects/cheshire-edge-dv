@@ -1,3 +1,6 @@
+# Copyright 2026 Joboscan Projects SL
+# SPDX-License-Identifier: Apache-2.0
+#
 """cocotb: npu_requant (8 carriles, 2 etapas) contra el modelo de referencia."""
 import os
 import random

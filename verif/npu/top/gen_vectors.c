@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // Uso: gcc -O2 -I<dir de eyenet.c y sus .h> gen_vectors.c -o gen && ./gen vectors/eyenet_pw.bin
 // Genera los vectores de las capas 1x1 reales de EyeNet: entrada, pesos, parametros y salida
 // exacta (calculada por el C de referencia, que es bit a bit igual a golden_eyenet.py).

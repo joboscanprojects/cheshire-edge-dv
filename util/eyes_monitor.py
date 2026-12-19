@@ -1,3 +1,6 @@
+# Copyright 2026 Joboscan Projects SL
+# SPDX-License-Identifier: Apache-2.0
+#
 """Monitor de la v14 (arducam_eyes) por la UART: muestra cada frame y pita si los ojos
 siguen cerrados. Sustituye a picocom (cierralo antes: el puerto es de uno solo).
 

@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // Prueba del detector contra los vectores golden: checksum de cada capa y salida int32 bit a bit.
 // En el PC:  gcc -O2 -o eyenet_test eyenet_test.c eyenet.c && ./eyenet_test
 #include "eyenet.h"

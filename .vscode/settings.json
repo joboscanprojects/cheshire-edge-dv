@@ -1,6 +1,0 @@
-{
-  "terminal.integrated.env.linux": {
-    "PATH": "${env:PATH}:/tools/Xilinx/2025.1/Vivado/bin",
-    "CHS_SW_GCC_BINROOT": "/opt/riscv64/bin"
-  }
-}

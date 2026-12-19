@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // Envoltorio para cocotb: edge_cvxif_coprocessor con los tipos CV-X-IF generados por los
 // mismos macros que usa cheshire_soc.sv (cvxif_types.svh), con anchuras como en Cheshire:
 // XLEN = 64, 2 registros fuente, sin dual read/write. Los puertos se aplanan para cocotb.

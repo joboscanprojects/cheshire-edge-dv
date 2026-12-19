@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 package hello_pkg;
   import uvm_pkg::*;
   `include "uvm_macros.svh"

@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // Envoltorio para cocotb: edge_alu con tipos concretos (XLEN = 64, 2 registros fuente)
 module tb_edge_alu (
     input  logic        clk_i,

@@ -1,3 +1,6 @@
+// Copyright 2026 Joboscan Projects SL
+// SPDX-License-Identifier: Apache-2.0
+//
 // Detector de ojos EyeNet INT8 (06_eye_detection): imagen gris 96x96 uint8 ->
 // salida int32 [3][12][12] (mapa de calor, dx, dy) -> centros de los ojos.
 // Aritmetica entera identica a golden_eyenet.py (requant fixed, M_int de 16 bits).

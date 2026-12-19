@@ -1,3 +1,6 @@
+# Copyright 2026 Joboscan Projects SL
+# SPDX-License-Identifier: Apache-2.0
+#
 """Modelo de referencia de las instrucciones del coprocesador edge_cvxif.
 
 Misma aritmetica que rq() en eyenet.c / eyes_cls.c y requant_fixed() en golden_eyenet.py.
